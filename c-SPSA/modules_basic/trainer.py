@@ -1,0 +1,310 @@
+r"""c-SPSA による学習ループ。
+
+1バッチの処理の流れ
+-------------------
+1. 現在の位相 ``W`` でカメラ強度 :math:`I^0` を撮影し、損失 :math:`L^0` を計算する
+2. クラスタをひとつ選び、その画素だけを :math:`c_k` だけ摂動した位相で
+   強度 :math:`I^+` を撮影し、損失 :math:`L^+` を計算する
+3. 片側差分 :math:`(L^+ - L^0)/c_k` から勾配を推定し、
+   モメンタム付きで ``W`` を更新する
+4. :math:`I^0` を入力として線形分類器も1ステップ学習する
+
+分類器は学習開始前にランダムなクラス専用ピクセルとともに用意するため、
+全エポックで同じ分類方式（選択ピクセル → 線形分類器）を使う。
+
+勾配が流れる範囲
+----------------
+.. code-block:: text
+
+    W ┄┄(勾配は流れない: SPSAで推定)┄┄> 光学系 ──> intensity_0
+                                                      │ detach()
+                                                      ↓
+                                              gather_pixels
+                                                      │ 勾配が流れる
+                                                      ↓
+                                              LinearClassifier ──> CE Loss
+
+* :math:`L^0` / :math:`L^+` は ``torch.no_grad()`` 下で計算される
+* 分類器の更新では ``intensity_0.detach()`` を使い、光学系より手前へ
+  勾配が伝播しないようにしている
+* ``W`` の更新は純粋なテンソル演算であり autograd を経由しない
+
+同一バッチの **同じ測定結果** :math:`I^0` を2つの最適化が共有するため、
+追加の測定なしに両方を同時に学習できる。
+
+.. note::
+   分類器と ``W`` が同時に動くため、``W`` から見ると損失関数が毎ステップ
+   変化する（非定常な目的関数）。これは収束を不安定にしうるが、
+   分類器の学習率が小さいため実用上は問題になりにくい。
+
+撮影回数
+--------
+1バッチあたり2回撮影する（:math:`L^0` と :math:`L^+`）。
+したがって ``call_count`` は1バッチにつき ``2 × B`` 増える。
+"""
+import math
+
+import torch
+import torch.nn as nn
+from torch.utils.data import DataLoader, TensorDataset
+from tqdm import tqdm
+
+from . import config
+from .classifier import LinearClassifier, gather_pixels
+from .clustering import ClusterScheduler, build_clusters
+from .datasets import make_subset
+from .optics import quantize_phase
+from .pixel_selection import IntensityRecorder, select_random_pixels
+from .spsa import cluster_perturbation, gain_sequences
+
+
+class Trainer:
+    """c-SPSA による位相最適化と線形分類器の学習を統括する。
+
+    Args:
+        optical (~modules_basic.optics.OpticalSystem): 光学系。測定の唯一の窓口。
+        train_dataset: MNIST 訓練セット。
+        train_index_map (dict[int, list[int]]): クラス別インデックス。
+
+    Attributes:
+        W (torch.Tensor): **最適化対象** の SLM 位相 ``(SLM_SIZE, SLM_SIZE)``。
+            :math:`[0, 2\\pi)` の一様乱数で初期化される（シード固定なし）。
+        velocity (torch.Tensor): モメンタム項。``W`` と同형状、0で初期化。
+        clusters (list[list[int]]): クラスタ分割。学習中に再構築されない。
+        scheduler (~modules_basic.clustering.ClusterScheduler): クラスタ選択器。
+        class_pixels (list[torch.Tensor]): クラス専用ピクセル。
+        classifier (~modules_basic.classifier.LinearClassifier): 線形分類器。
+        loss_log (list[float]): **バッチごと** の損失。
+        accuracy_log (list[float]): **バッチ時点** での累積訓練精度 [%]。
+        best_accuracy (float): エポック単位の訓練精度の最大値。
+        step (int): 累積ステップ数。エポックを跨いで連続。
+
+    Warning:
+        :attr:`best_accuracy` は **訓練精度** の最大値でありテスト精度ではない。
+        また、最良時点の ``W`` を保存する仕組みは無く、最終的に保存されるのは
+        最後のエポック終了時点の ``W`` である。
+    """
+
+    def __init__(self, optical, train_dataset, train_index_map):
+        self.optical = optical
+        self.train_dataset = train_dataset
+        self.train_index_map = train_index_map
+
+        # 最適化対象: SLMに足し込む位相パターン（0〜2πで初期化）
+        self.W = torch.rand(config.SLM_SIZE, config.SLM_SIZE, device=config.DEVICE) * 2 * math.pi
+        self.velocity = torch.zeros_like(self.W)
+
+        # c-SPSA用のクラスタ分割とスケジューラ
+        self.clusters = build_clusters(self.W)
+        self.scheduler = ClusterScheduler()
+        print(f"[TRAIN] クラスタ分割完了: サイズ = {[len(c) for c in self.clusters]}")
+
+        # 分類器は学習開始前に用意する。
+        # CCDを均等分割して領域平均を取る方式は、8192画素もの平均で
+        # 画像ごとの差が消え、光学系固有の固定バイアスだけが残るため使わない
+        # （実機では全画像が同じクラスに判定され、精度がちょうど50%に張り付く）。
+        print("[PIXEL] 学習開始前にクラス専用ピクセルを割り当てます")
+        self.class_pixels, n_inputs = select_random_pixels()
+        self.classifier = LinearClassifier(n_inputs).to(config.DEVICE)
+        self.classifier_optim = torch.optim.Adam(
+            self.classifier.parameters(), lr=config.CLASSIFIER_LR)
+        print(f"[PIXEL] 線形分類器を作成: 入力{n_inputs}次元 → {config.NUM_CLASSES}クラス")
+
+        # Epoch1の強度を記録し、選択ピクセルの配置図を出すためだけに使う。
+        # 撮影済みの画像を貯めるだけなので追加のショットは発生しない。
+        self.recorder = IntensityRecorder()
+
+        self.criterion = nn.CrossEntropyLoss()
+
+        # ログ
+        self.loss_log = []
+        self.accuracy_log = []
+        self.best_accuracy = 0.0
+        self.step = 0
+
+    # ---------------------------------------------------------
+    # 公開API
+    # ---------------------------------------------------------
+
+    def run(self, epochs):
+        """指定エポック数の学習を実行する。
+
+        Args:
+            epochs (int): 学習エポック数。エポック番号は1始まり。
+
+        Note:
+            Epoch 1 終了時に選択ピクセルの配置図を保存する
+            （追加の撮影は発生しない）。
+        """
+        for epoch in range(1, epochs + 1):
+            self._run_epoch(epoch)
+            if epoch == 1:
+                # 選択ピクセルが実際の強度分布のどこに位置するかを図に残す
+                self.recorder.save_selection_figure(self.class_pixels)
+
+    def predict(self, images):
+        """学習済みの位相と分類器で予測ラベルを返す。
+
+        摂動は加えず、学習後の ``W`` と分類器をそのまま使う。
+
+        Args:
+            images (torch.Tensor): ``(N, 1, SLM_SIZE, SLM_SIZE)``。
+
+        Returns:
+            torch.Tensor: 予測クラス ``(N,)``、dtype ``int64``。
+
+        Warning:
+            全テスト画像を **1バッチで一括撮影** する。実機では大きなバッチを
+            MATLAB へ送ることになり、タイムアウトは ``max(60, N × 0.5)`` 秒。
+            メモリや MATLAB 側の制約次第では分割が必要になりうる。
+        """
+        with torch.no_grad():
+            intensity = self._capture(images)
+            logits = self._classify(intensity)
+        return logits.argmax(dim=1)
+
+    # ---------------------------------------------------------
+    # 学習の内部処理
+    # ---------------------------------------------------------
+
+    def _run_epoch(self, epoch):
+        """1エポック分の学習を行う。
+
+        毎エポック ``shuffle=True`` で訓練データを引き直すため、
+        エポックごとに異なるサンプルになる。さらに
+        ``DataLoader(shuffle=True)`` でバッチ内のクラス順序も混ぜる。
+
+        Args:
+            epoch (int): エポック番号（1始まり）。ログ表示に使う。
+
+        Note:
+            プログレスバーには平均損失・累積訓練精度に加え、
+            実機での実験コスト指標として撮影累計枚数 (``shots``) を表示する。
+        """
+        images, labels = make_subset(
+            self.train_dataset, self.train_index_map,
+            config.TRAIN_SIZE_PER_CLASS, shuffle=True,
+        )
+        loader = DataLoader(TensorDataset(images, labels),
+                            batch_size=config.BATCH_SIZE, shuffle=True)
+
+        print(f"\n[TRAIN] Epoch {epoch}: {len(labels)}枚を再サンプリング")
+
+        n_correct = 0
+        n_seen = 0
+        loss_sum = 0.0
+
+        progress = tqdm(loader, desc=f"Epoch {epoch}")
+        for batch_idx, (batch_images, batch_labels) in enumerate(progress):
+            accuracy_so_far = 100 * n_correct / max(n_seen, 1)
+            loss, correct = self._train_batch(batch_images, batch_labels,
+                                              accuracy_so_far)
+
+            n_correct += correct
+            n_seen += len(batch_labels)
+            loss_sum += loss
+            self.loss_log.append(loss)
+            self.accuracy_log.append(100 * n_correct / n_seen)
+
+            progress.set_postfix({
+                "loss": f"{loss_sum / (batch_idx + 1):.4f}",
+                "acc": f"{100 * n_correct / n_seen:.1f}%",
+                "shots": self.optical.call_count,  # カメラ撮影の累計枚数
+            })
+
+        epoch_accuracy = 100 * n_correct / n_seen
+        print(f"[TRAIN] Epoch {epoch} 終了: loss={loss_sum / len(loader):.4f}  "
+              f"acc={epoch_accuracy:.2f}%  撮影累計={self.optical.call_count}枚")
+
+        if epoch_accuracy > self.best_accuracy:
+            self.best_accuracy = epoch_accuracy
+
+    def _train_batch(self, images, labels, accuracy_so_far):
+        """1バッチ分の c-SPSA 更新と分類器更新を行う。
+
+        更新式の詳細は :mod:`~modules_basic.spsa` を参照。
+
+        Args:
+            images (torch.Tensor): バッチ画像 ``(B, 1, SLM_SIZE, SLM_SIZE)``。
+            labels (torch.Tensor): 正解ラベル ``(B,)``。
+            accuracy_so_far (float): このバッチより **前** までの累積訓練精度 [%]。
+                :meth:`ClusterScheduler.pick
+                <modules_basic.clustering.ClusterScheduler.pick>` の
+                ウォームアップ判定に使う。
+
+        Returns:
+            tuple[float, int]: ``(このバッチの損失, 正解数)``
+
+        Note:
+            精度・損失のログは常に **摂動前** の状態 (:math:`L^0`) に基づく。
+            摂動後の :math:`L^+` は勾配推定にのみ使われ、記録されない。
+        """
+        ak, ck = gain_sequences(self.step)
+        cluster_id = self.scheduler.pick(accuracy_so_far)
+
+        # --- (1) 現在の位相での損失 L0 ---
+        intensity_0 = self._capture(images)
+        self.recorder.record(intensity_0, labels)  # 配置図用（学習には影響しない）
+
+        with torch.no_grad():
+            logits_0 = self._classify(intensity_0)
+            loss_0 = self.criterion(logits_0, labels)
+
+        # --- (2) クラスタを摂動した位相での損失 L+ ---
+        delta = cluster_perturbation(self.W.shape, self.clusters[cluster_id], config.DEVICE)
+        intensity_plus = self._capture(images, phase_offset=ck * delta)
+        with torch.no_grad():
+            loss_plus = self.criterion(self._classify(intensity_plus), labels)
+
+        # --- (3) 片側差分による勾配推定と位相更新 ---
+        gradient = (loss_plus - loss_0) / ck * delta
+        if config.GRAD_CLIP is not None:
+            gradient = gradient.clamp(-config.GRAD_CLIP, config.GRAD_CLIP)
+
+        self.velocity = config.MOMENTUM * self.velocity - ak * gradient
+        self.W = self.W + self.velocity
+
+        self.scheduler.report(cluster_id, loss_0.item())
+
+        # --- (4) 線形分類器の更新 ---
+        self.classifier_optim.zero_grad()
+        features = gather_pixels(intensity_0.detach(), self.class_pixels)
+        self.criterion(self.classifier(features), labels).backward()
+        self.classifier_optim.step()
+
+        self.step += 1
+        n_correct = (logits_0.argmax(dim=1) == labels).sum().item()
+        return loss_0.item(), n_correct
+
+    def _capture(self, images, phase_offset=None):
+        """画像位相 + SLM位相（+ 摂動）を SLM に表示し、カメラ強度を取得する。
+
+        Args:
+            images (torch.Tensor): MNIST 位相 ``(B, 1, SLM_SIZE, SLM_SIZE)``。
+            phase_offset (torch.Tensor, optional): 摂動 ``ck * delta``
+                ``(SLM_SIZE, SLM_SIZE)``。``None`` なら摂動なし。
+
+        Returns:
+            torch.Tensor: カメラ強度 ``(B, CCD_SIZE, CCD_SIZE)``。
+
+        Note:
+            摂動は :func:`~modules_basic.optics.quantize_phase` の **前** に
+            ``W`` へ加算されるため、摂動後の位相も256階調に丸められる。
+
+            ``(B,H,W) + (H,W) → (B,H,W)`` のブロードキャストにより、
+            同一の SLM 位相がバッチ全画像に適用される（実機の物理構成と一致）。
+        """
+        w = self.W if phase_offset is None else self.W + phase_offset
+        phi = images.squeeze(1) + quantize_phase(w)
+        return self.optical.capture(phi)
+
+    def _classify(self, intensity):
+        """カメラ強度からクラスロジットを得る。
+
+        Args:
+            intensity (torch.Tensor): ``(B, CCD_SIZE, CCD_SIZE)``。
+
+        Returns:
+            torch.Tensor: ロジット ``(B, NUM_CLASSES)``。
+        """
+        return self.classifier(gather_pixels(intensity, self.class_pixels))
