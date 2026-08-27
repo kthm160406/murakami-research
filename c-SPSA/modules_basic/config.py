@@ -44,6 +44,7 @@
 ように書き換える運用）。ただし :data:`RESULTS_DIR` は import 時に確定するため、
 後から :data:`SLM_SIZE` を変えてもディレクトリ名には反映されない。
 """
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -87,6 +88,13 @@ CCD_SIZE = 128
 #: SLM のディスプレイ番号 (DispNum)・カメラの露光設定・SLM ライブラリのパスは
 #: すべて ``matlab_init.m`` 側が持つ。Python 側からは触らない。
 #:
+#: 場所は PC ごとに異なるため、環境変数 ``CSPSA_MATLAB_DIR`` で上書きできる。
+#: 未設定なら実験用 PC の既定パスを使う。
+#:
+#: .. code-block:: powershell
+#:
+#:    $env:CSPSA_MATLAB_DIR = "D:\\path\\to\\vscode_matlab"
+#:
 #: .. warning::
 #:    撮影結果 ``intensity.npy`` の保存先は
 #:    ``slm_camera_sync_realimag_phase4.m`` の中で
@@ -94,7 +102,9 @@ CCD_SIZE = 128
 #:    ハードコードされている。この値を変更する場合は ``.m`` 側の
 #:    ``save_dir`` も合わせて変更しないと、Python 側が結果を見つけられず
 #:    タイムアウトする。
-MATLAB_DIR = Path(r"C:\Users\takab\Desktop\vscode_matlab")
+MATLAB_DIR = Path(
+    os.environ.get("CSPSA_MATLAB_DIR", r"C:\Users\takab\Desktop\vscode_matlab")
+)
 
 #: **simモード用** 実測透過行列の置き場所。
 #:

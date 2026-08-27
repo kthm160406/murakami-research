@@ -20,15 +20,47 @@
 └── BP/                 # 別テーマ用
 ```
 
-## セットアップ
+## セットアップ（クローン後）
 
-このリポジトリをクローンした後、以下で環境を再構築できます。
+### 1. uv を入れる（未導入の場合）
 
 ```powershell
-uv sync
+winget install --id astral-sh.uv -e
 ```
 
+### 2. 依存関係を復元する
+
+**PCの種類によってコマンドが変わります。**
+
+| PC | コマンド | 使えるモード |
+|---|---|---|
+| 実機（SLM・カメラ・MATLABあり） | `uv sync --extra matlab` | 実機 + シミュレーション |
+| その他（ノートPC等） | `uv sync` | シミュレーションのみ |
+
 `pyproject.toml` と `uv.lock` から `.venv` が復元されます。
+
+`matlabengine` は MATLAB 本体のローカルインストールが前提のため、オプション依存に
+しています。MATLAB の無い PC で `--extra matlab` を付けるとインストールに失敗します。
+
+### 3. 実機PCの場合のみ: MATLAB の場所を指定
+
+`.m` ファイル群の場所が既定（`C:\Users\takab\Desktop\vscode_matlab`）と異なる場合、
+環境変数で上書きできます。
+
+```powershell
+$env:CSPSA_MATLAB_DIR = "D:\path\to\vscode_matlab"
+```
+
+恒久的に設定するには、Windowsのシステム環境変数に登録してください。
+
+### 4. 実行モードを選ぶ
+
+`c-SPSA/modules_basic/config.py` の `MODE` を編集します。
+
+```python
+MODE = "sim"    # シミュレーション（PC単体で完結）
+MODE = "real"   # 実機（SLM・カメラ・MATLABが必要）
+```
 
 ## 実行
 
