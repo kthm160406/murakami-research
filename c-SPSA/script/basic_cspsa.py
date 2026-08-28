@@ -7,9 +7,9 @@ MODE で切り替える。ハイパーパラメータもすべて config.py に�
 流れ:
     1. MNISTを読み込む
     2. 光学系を初期化する（realモードならMATLAB Engineを起動）
-    3. c-SPSAで学習する（Epoch1終了時にピクセル選択と分類器作成）
+    3. c-SPSAでSLM位相を、AdamでMLP分類器を同時に学習する
     4. テストデータで精度を評価する
-    5. 学習曲線と学習済み位相パターンを results/ に保存する
+    5. 学習曲線、学習済み位相、MLPチェックポイントを results/ に保存する
 """
 import sys
 from pathlib import Path
@@ -49,6 +49,9 @@ def main():
     print(f"[SETUP] SLM={config.SLM_SIZE}px  CCD={config.CCD_SIZE}px  "
           f"クラス数={config.NUM_CLASSES}  クラスタ数={config.NUM_CLUSTERS}  "
           f"エポック数={config.EPOCHS}")
+    hidden_dims = getattr(config, "CLASSIFIER_HIDDEN_DIMS", (32,))
+    dropout = getattr(config, "CLASSIFIER_DROPOUT", 0.0)
+    print(f"[SETUP] MLP隠れ層={list(hidden_dims)}  Dropout={dropout}")
     print(f"[SETUP] 保存先: {config.RESULTS_DIR}")
 
     # --- 1. データ準備 ---
@@ -88,6 +91,20 @@ def main():
         phase_path = config.RESULTS_DIR / "W_phase_final.pth"
         torch.save(trainer.W, phase_path)
         print(f"[SAVE] {phase_path}")
+
+        # MLPだけでなく、その入力を決める選択ピクセルも同時に保存する。
+        # これらが揃って初めて、学習後の分類器を同じ条件で再構築できる。
+        classifier_path = config.RESULTS_DIR / "classifier_final.pth"
+        torch.save({
+            "model_type": type(trainer.classifier).__name__,
+            "state_dict": trainer.classifier.state_dict(),
+            "input_dim": sum(len(pixels) for pixels in trainer.class_pixels),
+            "hidden_dims": trainer.classifier.hidden_dims,
+            "dropout": trainer.classifier.dropout,
+            "num_classes": config.NUM_CLASSES,
+            "class_pixels": [pixels.detach().cpu() for pixels in trainer.class_pixels],
+        }, classifier_path)
+        print(f"[SAVE] {classifier_path}")
 
         # 位相パターンの統計表示＋図（虹色・グレースケール両方）を同時に出力
         inspection.report_phase(trainer.W, name="W_phase_final", source=phase_path)

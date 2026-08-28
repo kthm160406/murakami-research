@@ -13,8 +13,19 @@
      - クラス専用ピクセルをランダムに割り当て
      - —
    * - 全エポック
-     - 選択ピクセル抽出 → 線形分類器
+     - 選択ピクセル抽出 → MLP分類器
      - あり（Adam）
+
+MLP分類器
+---------
+:class:`MLPClassifier` は先輩版の ``OutputLayer`` を基本版向けに整理したもの。
+各隠れ層を ``Linear → BatchNorm1d → ReLU → Dropout`` の順に構成し、
+最後にクラス数次元の線形層を置く。隠れ層とDropout率は
+:data:`~modules_basic.config.CLASSIFIER_HIDDEN_DIMS` と
+:data:`~modules_basic.config.CLASSIFIER_DROPOUT` で変更できる。
+
+出力は softmax 前のロジットであり、損失には
+:class:`torch.nn.CrossEntropyLoss` を使う。
 
 均等分割方式を廃止した経緯
 --------------------------
@@ -65,17 +76,16 @@ from . import config
 
 
 class LinearClassifier(nn.Module):
-    """選択ピクセルの強度からクラスロジットを出す単層線形変換。
+    """選択ピクセルの強度からクラスロジットを出す旧単層分類器。
 
     Args:
         input_dim (int): 入力次元。
             ``NUM_CLASSES × PIXELS_PER_CLASS`` を渡す。
 
     Note:
-        隠れ層も活性化関数も持たない。これは意図的な設計で、分類性能を
-        電子計算側の表現力ではなく **光学系（``W`` の最適化）が担っている**
-        ことを示すため。隠れ層を積むと「光学系が何もしなくても電子側で
-        解けてしまう」ため、基本動作確認としては不適切になる。
+        現在の :class:`~modules_basic.trainer.Trainer` は
+        :class:`MLPClassifier` を使用する。このクラスは線形ベースラインとの
+        比較および後方互換のために残している。
 
         現在の設定（``input_dim=60``, ``NUM_CLASSES=2``）でのパラメータ数は
         ``60 × 2 + 2 = 122``。
@@ -95,6 +105,78 @@ class LinearClassifier(nn.Module):
             torch.Tensor: ロジット ``(B, NUM_CLASSES)``\\ 。softmax 適用前。
         """
         return self.linear(x)
+
+
+class MLPClassifier(nn.Module):
+    """選択ピクセルの強度を分類する多層パーセプトロン。
+
+    先輩版 ``hashiguchi_modules.classifier.OutputLayer`` の構成を踏襲し、
+    各隠れ層に ``Linear``、``BatchNorm1d``、``ReLU``、任意の
+    ``Dropout`` を置く。最終層には活性化関数を付けず、クラスロジットを返す。
+
+    Args:
+        input_dim (int): 入力次元。通常は
+            ``NUM_CLASSES × PIXELS_PER_CLASS``。
+        hidden_dims (tuple[int, ...] or list[int], optional): 隠れ層の次元。
+            省略時は :data:`~modules_basic.config.CLASSIFIER_HIDDEN_DIMS`。
+            空のタプルにすると単層線形分類器へ退化する。
+        dropout (float, optional): Dropout率。省略時は
+            :data:`~modules_basic.config.CLASSIFIER_DROPOUT`。
+
+    Attributes:
+        hidden_dims (tuple[int, ...]): 実際に使用する隠れ層構成。
+        dropout (float): 実際に使用するDropout率。
+        net (torch.nn.Sequential): MLP本体。
+
+    Note:
+        ``BatchNorm1d`` と ``Dropout`` を含むため、損失評価・推論時には
+        ``eval()``、分類器更新時には ``train()`` へ切り替える必要がある。
+        この切り替えは :class:`~modules_basic.trainer.Trainer` が行う。
+    """
+
+    def __init__(self, input_dim, hidden_dims=None, dropout=None):
+        super().__init__()
+
+        if hidden_dims is None:
+            hidden_dims = getattr(config, "CLASSIFIER_HIDDEN_DIMS", (32,))
+        if dropout is None:
+            dropout = getattr(config, "CLASSIFIER_DROPOUT", 0.0)
+
+        self.hidden_dims = tuple(hidden_dims)
+        self.dropout = float(dropout)
+
+        if input_dim <= 0:
+            raise ValueError(f"input_dim は正の整数である必要があります: {input_dim}")
+        if any(dim <= 0 for dim in self.hidden_dims):
+            raise ValueError(f"隠れ層の次元はすべて正である必要があります: {self.hidden_dims}")
+        if not 0.0 <= self.dropout < 1.0:
+            raise ValueError(f"dropout は 0 以上 1 未満である必要があります: {self.dropout}")
+
+        layers = []
+        in_dim = input_dim
+        for hidden_dim in self.hidden_dims:
+            layers.extend([
+                nn.Linear(in_dim, hidden_dim),
+                nn.BatchNorm1d(hidden_dim),
+                nn.ReLU(),
+            ])
+            if self.dropout > 0.0:
+                layers.append(nn.Dropout(self.dropout))
+            in_dim = hidden_dim
+
+        layers.append(nn.Linear(in_dim, config.NUM_CLASSES))
+        self.net = nn.Sequential(*layers)
+
+    def forward(self, x):
+        """順伝播してクラスロジットを返す。
+
+        Args:
+            x (torch.Tensor): 選択ピクセルの強度 ``(B, input_dim)``。
+
+        Returns:
+            torch.Tensor: softmax前のロジット ``(B, NUM_CLASSES)``。
+        """
+        return self.net(x)
 
 
 def gather_pixels(intensity, class_pixels):

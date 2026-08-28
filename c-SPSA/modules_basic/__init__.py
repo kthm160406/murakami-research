@@ -34,8 +34,8 @@ MNIST手書き数字の分類が成立することを確認する。
      - ``(SLM_SIZE, SLM_SIZE)``
      - c-SPSA
      - 片側差分による推定
-   * - 線形分類器
-     - ``nn.Linear(N, NUM_CLASSES)``
+   * - MLP分類器
+     - 選択画素 → ``Linear`` / ``BatchNorm`` / ``ReLU`` / ``Dropout``
      - Adam
      - 誤差逆伝播（厳密）
 
@@ -59,7 +59,7 @@ MNIST手書き数字の分類が成立することを確認する。
               ↓
     クラス専用ピクセル抽出 (学習開始前にランダム割当)
               ↓
-    線形分類器 → CrossEntropyLoss
+    MLP分類器 → CrossEntropyLoss
 
 モジュール構成
 --------------
@@ -80,7 +80,7 @@ MNIST手書き数字の分類が成立することを確認する。
    * - :mod:`~modules_basic.spsa`
      - SPSAゲイン列と摂動ベクトル
    * - :mod:`~modules_basic.classifier`
-     - 線形分類器と特徴抽出
+     - MLP分類器と特徴抽出
    * - :mod:`~modules_basic.pixel_selection`
      - クラス専用ピクセルの選択
    * - :mod:`~modules_basic.trainer`

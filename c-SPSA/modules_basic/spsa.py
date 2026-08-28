@@ -56,7 +56,7 @@ c-SPSA への拡張
 ここで :math:`X_\mathcal{B}` はバッチ画像の位相、
 :math:`Q(\cdot)` は :func:`~modules_basic.optics.quantize_phase`、
 :math:`\mathcal{O}(\cdot)` は :meth:`~modules_basic.optics.OpticalSystem.capture`、
-:math:`f(\cdot)` は線形分類器、:math:`\mathrm{CE}` は CrossEntropyLoss。
+:math:`f(\cdot)` はMLP分類器、:math:`\mathrm{CE}` は CrossEntropyLoss。
 
 **Step 3: 摂動位相での損失**
 

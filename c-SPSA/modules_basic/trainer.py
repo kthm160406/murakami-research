@@ -7,10 +7,10 @@ r"""c-SPSA による学習ループ。
    強度 :math:`I^+` を撮影し、損失 :math:`L^+` を計算する
 3. 片側差分 :math:`(L^+ - L^0)/c_k` から勾配を推定し、
    モメンタム付きで ``W`` を更新する
-4. :math:`I^0` を入力として線形分類器も1ステップ学習する
+4. :math:`I^0` を入力としてMLP分類器も1ステップ学習する
 
 分類器は学習開始前にランダムなクラス専用ピクセルとともに用意するため、
-全エポックで同じ分類方式（選択ピクセル → 線形分類器）を使う。
+全エポックで同じ分類方式（選択ピクセル → MLP分類器）を使う。
 
 勾配が流れる範囲
 ----------------
@@ -22,7 +22,7 @@ r"""c-SPSA による学習ループ。
                                               gather_pixels
                                                       │ 勾配が流れる
                                                       ↓
-                                              LinearClassifier ──> CE Loss
+                                                MLPClassifier ──> CE Loss
 
 * :math:`L^0` / :math:`L^+` は ``torch.no_grad()`` 下で計算される
 * 分類器の更新では ``intensity_0.detach()`` を使い、光学系より手前へ
@@ -50,7 +50,7 @@ from torch.utils.data import DataLoader, TensorDataset
 from tqdm import tqdm
 
 from . import config
-from .classifier import LinearClassifier, gather_pixels
+from .classifier import MLPClassifier, gather_pixels
 from .clustering import ClusterScheduler, build_clusters
 from .datasets import make_subset
 from .optics import quantize_phase
@@ -59,7 +59,7 @@ from .spsa import cluster_perturbation, gain_sequences
 
 
 class Trainer:
-    """c-SPSA による位相最適化と線形分類器の学習を統括する。
+    """c-SPSA による位相最適化とMLP分類器の学習を統括する。
 
     Args:
         optical (~modules_basic.optics.OpticalSystem): 光学系。測定の唯一の窓口。
@@ -73,7 +73,7 @@ class Trainer:
         clusters (list[list[int]]): クラスタ分割。学習中に再構築されない。
         scheduler (~modules_basic.clustering.ClusterScheduler): クラスタ選択器。
         class_pixels (list[torch.Tensor]): クラス専用ピクセル。
-        classifier (~modules_basic.classifier.LinearClassifier): 線形分類器。
+        classifier (~modules_basic.classifier.MLPClassifier): MLP分類器。
         loss_log (list[float]): **バッチごと** の損失。
         accuracy_log (list[float]): **バッチ時点** での累積訓練精度 [%]。
         best_accuracy (float): エポック単位の訓練精度の最大値。
@@ -105,10 +105,14 @@ class Trainer:
         # （実機では全画像が同じクラスに判定され、精度がちょうど50%に張り付く）。
         print("[PIXEL] 学習開始前にクラス専用ピクセルを割り当てます")
         self.class_pixels, n_inputs = select_random_pixels()
-        self.classifier = LinearClassifier(n_inputs).to(config.DEVICE)
+        self.classifier = MLPClassifier(n_inputs).to(config.DEVICE)
         self.classifier_optim = torch.optim.Adam(
             self.classifier.parameters(), lr=config.CLASSIFIER_LR)
-        print(f"[PIXEL] 線形分類器を作成: 入力{n_inputs}次元 → {config.NUM_CLASSES}クラス")
+        architecture = [n_inputs, *self.classifier.hidden_dims, config.NUM_CLASSES]
+        n_parameters = sum(p.numel() for p in self.classifier.parameters())
+        print(f"[PIXEL] MLP分類器を作成: "
+              f"{' → '.join(map(str, architecture))}  "
+              f"Dropout={self.classifier.dropout}  パラメータ数={n_parameters}")
 
         # Epoch1の強度を記録し、選択ピクセルの配置図を出すためだけに使う。
         # 撮影済みの画像を貯めるだけなので追加のショットは発生しない。
@@ -158,9 +162,14 @@ class Trainer:
             MATLAB へ送ることになり、タイムアウトは ``max(60, N × 0.5)`` 秒。
             メモリや MATLAB 側の制約次第では分割が必要になりうる。
         """
-        with torch.no_grad():
-            intensity = self._capture(images)
-            logits = self._classify(intensity)
+        was_training = self.classifier.training
+        self.classifier.eval()
+        try:
+            with torch.no_grad():
+                intensity = self._capture(images)
+                logits = self._classify(intensity)
+        finally:
+            self.classifier.train(was_training)
         return logits.argmax(dim=1)
 
     # ---------------------------------------------------------
@@ -242,6 +251,10 @@ class Trainer:
         ak, ck = gain_sequences(self.step)
         cluster_id = self.scheduler.pick(accuracy_so_far)
 
+        # c-SPSAの2点比較ではBatchNormの統計とDropoutを固定する。
+        # 分類器の状態・乱数が L+ - L0 に混ざると、光学位相の勾配推定が汚れる。
+        self.classifier.eval()
+
         # --- (1) 現在の位相での損失 L0 ---
         intensity_0 = self._capture(images)
         self.recorder.record(intensity_0, labels)  # 配置図用（学習には影響しない）
@@ -266,7 +279,8 @@ class Trainer:
 
         self.scheduler.report(cluster_id, loss_0.item())
 
-        # --- (4) 線形分類器の更新 ---
+        # --- (4) MLP分類器の更新 ---
+        self.classifier.train()
         self.classifier_optim.zero_grad()
         features = gather_pixels(intensity_0.detach(), self.class_pixels)
         self.criterion(self.classifier(features), labels).backward()
