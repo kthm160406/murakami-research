@@ -51,7 +51,8 @@ def main():
           f"エポック数={config.EPOCHS}")
     hidden_dims = getattr(config, "CLASSIFIER_HIDDEN_DIMS", (32,))
     dropout = getattr(config, "CLASSIFIER_DROPOUT", 0.0)
-    print(f"[SETUP] MLP隠れ層={list(hidden_dims)}  Dropout={dropout}")
+    print(f"[SETUP] MLP入力={config.MLP_INPUT_PIXELS}px  "
+          f"隠れ層={list(hidden_dims)}  Dropout={dropout}")
     print(f"[SETUP] 保存先: {config.RESULTS_DIR}")
 
     # --- 1. データ準備 ---
@@ -103,6 +104,9 @@ def main():
             "dropout": trainer.classifier.dropout,
             "num_classes": config.NUM_CLASSES,
             "class_pixels": [pixels.detach().cpu() for pixels in trainer.class_pixels],
+            "mode": config.MODE,
+            "slm_size": config.SLM_SIZE,
+            "ccd_size": config.CCD_SIZE,
         }, classifier_path)
         print(f"[SAVE] {classifier_path}")
 

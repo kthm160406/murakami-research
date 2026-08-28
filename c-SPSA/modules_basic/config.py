@@ -32,7 +32,7 @@
 テスト総枚数             ``TEST_SIZE_PER_CLASS × NUM_CLASSES``              200枚
 1エポックのショット数    ``2 × 訓練枚数``                                   1200
 学習全体のショット数     ``2 × 訓練枚数 × EPOCHS``                          6000
-分類器の入力次元         ``NUM_CLASSES × PIXELS_PER_CLASS``                 60
+分類器の入力次元         ``MLP_INPUT_PIXELS``                                60
 ======================== ================================================== ========
 
 「1バッチにつき2ショット」なのは、片側差分のために現在位相 :math:`L^0` と
@@ -175,15 +175,65 @@ MOMENTUM = 0.90
 GRAD_CLIP = 2.0
 
 # ============================================================
-# ピクセル選択と線形分類器
+# ピクセル選択とMLP分類器
 # ============================================================
 
-#: 1クラスに割り当てる CCD 画素数。クラス間で重複しない。
-#: 分類器の入力次元は ``NUM_CLASSES × PIXELS_PER_CLASS`` になる。
-PIXELS_PER_CLASS = 30
+#: 通常のc-SPSA学習でMLPへ入力するCCDピクセルの**合計数**。
+#: 全CCD画素から重複なくランダムに選択する。
+MLP_INPUT_PIXELS = 60
 
-#: 線形分類器（Adam）の学習率。
+#: MLPの隠れ層。空のタプル ``()`` にすると単層線形分類器へ退化する。
+CLASSIFIER_HIDDEN_DIMS = (32,)
+
+#: 各隠れ層のDropout率。``0.0`` で無効。
+CLASSIFIER_DROPOUT = 0.0
+
+#: MLP分類器（Adam）の学習率。
 CLASSIFIER_LR = 1e-3
+
+# ============================================================
+# 学習後の入力ピクセル数最適化（optimize_pixels.py）
+# ============================================================
+
+#: TPEで探索するMLP入力ノード数 :math:`N_{in}` の下限。
+PIXEL_SEARCH_MIN_INPUT_NODES = 100
+
+#: TPEで探索するMLP入力ノード数 :math:`N_{in}` の上限。
+PIXEL_SEARCH_MAX_INPUT_NODES = CCD_SIZE * CCD_SIZE
+
+#: Optuna TPEの試行数。
+PIXEL_SEARCH_TRIALS = 50
+
+#: 探索で要求する平均検証精度。
+PIXEL_SEARCH_ACCURACY_THRESHOLD = 0.97
+
+#: 各TPE試行で使用するランダム二値マスクの乱数シード。
+#: タプルの要素数が1試行あたりのマスク数になる。
+PIXEL_SEARCH_MASK_SEEDS = (100, 200, 300)
+
+#: MLP再学習の最大epoch数。
+PIXEL_SEARCH_EPOCHS = 100
+
+#: 検証精度が改善しない場合に学習を打ち切るまでのepoch数。
+PIXEL_SEARCH_EARLY_STOPPING_PATIENCE = 10
+
+#: MLP再学習時のミニバッチサイズ。
+PIXEL_SEARCH_BATCH_SIZE = 100
+
+#: TPEサンプラーの乱数シード。
+PIXEL_SEARCH_SAMPLER_SEED = 777
+
+#: 目標精度未達の候補へ割り当てる評価値。
+PIXEL_SEARCH_PENALTY = 99999
+
+#: 固定位相で強度特徴を取得するときの撮影バッチサイズ。
+PIXEL_SEARCH_CAPTURE_BATCH_SIZE = BATCH_SIZE
+
+#: 探索用MLPの訓練に使う1クラスあたりの画像数。
+PIXEL_SEARCH_TRAIN_SIZE_PER_CLASS = TRAIN_SIZE_PER_CLASS
+
+#: TPEの目的関数に使う1クラスあたりの検証画像数。
+PIXEL_SEARCH_VALIDATION_SIZE_PER_CLASS = TEST_SIZE_PER_CLASS
 
 # ============================================================
 # 入出力ディレクトリ

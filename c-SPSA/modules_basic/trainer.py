@@ -9,7 +9,7 @@ r"""c-SPSA による学習ループ。
    モメンタム付きで ``W`` を更新する
 4. :math:`I^0` を入力としてMLP分類器も1ステップ学習する
 
-分類器は学習開始前にランダムなクラス専用ピクセルとともに用意するため、
+分類器は学習開始前にランダムな選択ピクセルとともに用意するため、
 全エポックで同じ分類方式（選択ピクセル → MLP分類器）を使う。
 
 勾配が流れる範囲
@@ -49,12 +49,12 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 from tqdm import tqdm
 
-from . import config
+from . import config, visualize
 from .classifier import MLPClassifier, gather_pixels
 from .clustering import ClusterScheduler, build_clusters
 from .datasets import make_subset
 from .optics import quantize_phase
-from .pixel_selection import IntensityRecorder, select_random_pixels
+from .pixel_selection import select_random_pixels
 from .spsa import cluster_perturbation, gain_sequences
 
 
@@ -72,7 +72,7 @@ class Trainer:
         velocity (torch.Tensor): モメンタム項。``W`` と同형状、0で初期化。
         clusters (list[list[int]]): クラスタ分割。学習中に再構築されない。
         scheduler (~modules_basic.clustering.ClusterScheduler): クラスタ選択器。
-        class_pixels (list[torch.Tensor]): クラス専用ピクセル。
+        class_pixels (list[torch.Tensor]): MLP入力として選択されたピクセル。
         classifier (~modules_basic.classifier.MLPClassifier): MLP分類器。
         loss_log (list[float]): **バッチごと** の損失。
         accuracy_log (list[float]): **バッチ時点** での累積訓練精度 [%]。
@@ -103,8 +103,9 @@ class Trainer:
         # CCDを均等分割して領域平均を取る方式は、8192画素もの平均で
         # 画像ごとの差が消え、光学系固有の固定バイアスだけが残るため使わない
         # （実機では全画像が同じクラスに判定され、精度がちょうど50%に張り付く）。
-        print("[PIXEL] 学習開始前にクラス専用ピクセルを割り当てます")
+        print("[PIXEL] 学習開始前にMLP入力ピクセルを割り当てます")
         self.class_pixels, n_inputs = select_random_pixels()
+        visualize.save_pixel_selection(self.class_pixels)
         self.classifier = MLPClassifier(n_inputs).to(config.DEVICE)
         self.classifier_optim = torch.optim.Adam(
             self.classifier.parameters(), lr=config.CLASSIFIER_LR)
@@ -113,10 +114,6 @@ class Trainer:
         print(f"[PIXEL] MLP分類器を作成: "
               f"{' → '.join(map(str, architecture))}  "
               f"Dropout={self.classifier.dropout}  パラメータ数={n_parameters}")
-
-        # Epoch1の強度を記録し、選択ピクセルの配置図を出すためだけに使う。
-        # 撮影済みの画像を貯めるだけなので追加のショットは発生しない。
-        self.recorder = IntensityRecorder()
 
         self.criterion = nn.CrossEntropyLoss()
 
@@ -136,15 +133,9 @@ class Trainer:
         Args:
             epochs (int): 学習エポック数。エポック番号は1始まり。
 
-        Note:
-            Epoch 1 終了時に選択ピクセルの配置図を保存する
-            （追加の撮影は発生しない）。
         """
         for epoch in range(1, epochs + 1):
             self._run_epoch(epoch)
-            if epoch == 1:
-                # 選択ピクセルが実際の強度分布のどこに位置するかを図に残す
-                self.recorder.save_selection_figure(self.class_pixels)
 
     def predict(self, images):
         """学習済みの位相と分類器で予測ラベルを返す。
@@ -257,8 +248,6 @@ class Trainer:
 
         # --- (1) 現在の位相での損失 L0 ---
         intensity_0 = self._capture(images)
-        self.recorder.record(intensity_0, labels)  # 配置図用（学習には影響しない）
-
         with torch.no_grad():
             logits_0 = self._classify(intensity_0)
             loss_0 = self.criterion(logits_0, labels)

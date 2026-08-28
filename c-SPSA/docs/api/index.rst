@@ -14,6 +14,7 @@ API リファレンス
    spsa
    classifier
    pixel_selection
+   pixel_optimization
    trainer
    visualize
    inspection

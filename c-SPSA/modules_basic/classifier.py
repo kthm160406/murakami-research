@@ -10,7 +10,7 @@
      - 方式
      - 学習パラメータ
    * - 学習開始前
-     - クラス専用ピクセルをランダムに割り当て
+     - MLP入力ピクセルをランダムに選択
      - —
    * - 全エポック
      - 選択ピクセル抽出 → MLP分類器
@@ -80,7 +80,7 @@ class LinearClassifier(nn.Module):
 
     Args:
         input_dim (int): 入力次元。
-            ``NUM_CLASSES × PIXELS_PER_CLASS`` を渡す。
+            通常は ``MLP_INPUT_PIXELS`` を渡す。
 
     Note:
         現在の :class:`~modules_basic.trainer.Trainer` は
@@ -116,7 +116,7 @@ class MLPClassifier(nn.Module):
 
     Args:
         input_dim (int): 入力次元。通常は
-            ``NUM_CLASSES × PIXELS_PER_CLASS``。
+            ``MLP_INPUT_PIXELS``。
         hidden_dims (tuple[int, ...] or list[int], optional): 隠れ層の次元。
             省略時は :data:`~modules_basic.config.CLASSIFIER_HIDDEN_DIMS`。
             空のタプルにすると単層線形分類器へ退化する。
@@ -184,10 +184,11 @@ def gather_pixels(intensity, class_pixels):
 
     Args:
         intensity (torch.Tensor): カメラ強度 ``(B, CCD_SIZE, CCD_SIZE)``。
-        class_pixels (list[torch.Tensor]): クラスごとの画素インデックス。
+        class_pixels (list[torch.Tensor]): 内部保持用に分割された画素インデックス。
+            全リストを連結して全クラスの判定へ共通に使用する。
 
     Returns:
-        torch.Tensor: ``(B, NUM_CLASSES × PIXELS_PER_CLASS)``。
+        torch.Tensor: ``(B, MLP_INPUT_PIXELS)``。
         列の並びはクラス順に連結される（例: 列 0..29 がクラス0、
         列 30..59 がクラス1）。この並びは実行を通じて固定される。
     """

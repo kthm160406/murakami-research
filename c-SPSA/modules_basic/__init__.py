@@ -83,6 +83,8 @@ MNIST手書き数字の分類が成立することを確認する。
      - MLP分類器と特徴抽出
    * - :mod:`~modules_basic.pixel_selection`
      - クラス専用ピクセルの選択
+   * - :mod:`~modules_basic.pixel_optimization`
+     - 学習済み位相を固定したMLP入力ピクセル数のTPE探索
    * - :mod:`~modules_basic.trainer`
      - c-SPSA学習ループ
    * - :mod:`~modules_basic.visualize`

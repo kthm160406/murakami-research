@@ -60,9 +60,45 @@ MODE = "real"   # 実機（SLM・カメラ・MATLABが必要）
 
 `MODE = "sim"` にしてから実行します。
 
+通常学習でMLPへ入力するピクセルの合計数は
+`c-SPSA/modules_basic/config.py` の `MLP_INPUT_PIXELS` で指定します。
+
+```python
+MLP_INPUT_PIXELS = 60
+```
+
 ```powershell
 uv run python c-SPSA\script\basic_cspsa.py
 ```
+
+### 学習後のMLP入力ピクセル数最適化
+
+`basic_cspsa.py` が保存した学習済みSLM位相を固定し、MLPへ渡すピクセル数を
+Optuna TPEで探索します。引数を省略すると、必要なチェックポイントが揃った最新の
+sim実行結果を使います。この処理はTMを使うsimモード専用で、realモードでは
+実行できません。
+
+```powershell
+uv run python c-SPSA\script\optimize_pixels.py
+```
+
+任意の実行結果を指定する場合：
+
+```powershell
+uv run python c-SPSA\script\optimize_pixels.py c-SPSA\results\<実行名>
+```
+
+富岡博士論文5.2節の要領に合わせ、カメラ全画素からMLPへ接続する入力ノード数
+`N_in` を探索します。探索範囲、試行数、目標精度、マスクの乱数シード、MLP学習条件、
+ペナルティ、使用データ枚数は、すべて `c-SPSA/modules_basic/config.py` の
+`PIXEL_SEARCH_*` で始まる設定値から変更できます。
+
+候補数ごとに入力次元が変わるため、保存済みSLM位相は固定したままMLPだけを
+学習し直します。論文5.2節では候補ごとに光学層と電子層をend-to-end再学習しますが、
+この基本版では「学習済みモデルに対する後段最適化」とするため位相を固定しています。
+最適化は `basic_cspsa.py` から自動実行されず、上記コマンドを明示的に実行した場合だけ
+開始されます。ファイルへの探索結果保存は行わず、最後に推奨ピクセル数だけを
+ターミナルへ表示します。
 
 ### 実機実行
 

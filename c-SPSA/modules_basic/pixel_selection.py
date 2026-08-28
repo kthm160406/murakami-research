@@ -1,4 +1,4 @@
-"""クラス専用ピクセルの選択。
+"""MLP入力ピクセルの選択。
 
 学習開始前にランダムに選ぶ方式（:func:`select_random_pixels`）を既定とする。
 
@@ -22,8 +22,23 @@ from . import config
 from . import visualize
 
 
+def _class_pixel_counts(total):
+    """合計ピクセル数を内部保持用のクラス別グループへ均等配分する。"""
+    n_classes = config.NUM_CLASSES
+    n_available = config.CCD_SIZE * config.CCD_SIZE
+    if not n_classes <= total <= n_available:
+        raise ValueError(
+            f"MLP_INPUT_PIXELS は {n_classes}～{n_available} にしてください: {total}"
+        )
+    base, remainder = divmod(total, n_classes)
+    return [base + (class_id < remainder) for class_id in range(n_classes)]
+
+
 def select_random_pixels(seed=None):
-    """CCD画素をランダムに、クラスごとに重複なく割り当てる。
+    """MLPへ入力するCCD画素を重複なくランダムに選択する。
+
+    チェックポイント形式との互換性のため内部ではクラス別リストに分けて
+    保持するが、分類時には全リストを連結し、全クラスの判定へ共通に使用する。
 
     学習開始前に呼ぶことで、1ステップ目から学習可能な分類器を使える。
 
@@ -34,36 +49,38 @@ def select_random_pixels(seed=None):
     Returns:
         tuple[list[torch.Tensor], int]: ``(class_pixels, n_total)``
 
-        * ``class_pixels`` — クラスごとの画素インデックステンソルのリスト
+        * ``class_pixels`` — 内部保持用に分割した画素インデックスのリスト
         * ``n_total`` — 選択ピクセルの総数（分類器の入力次元）
 
     Note:
-        ``replace=False`` で抽出するためクラス間で画素が重複しない。
-        これは分類器が各クラスを独立な特徴で判別できるようにするための設計。
+        ``replace=False`` で抽出するためリスト間で画素が重複しない。
     """
     n_classes = config.NUM_CLASSES
-    n_per_class = config.PIXELS_PER_CLASS
+    n_inputs = config.MLP_INPUT_PIXELS
+    class_counts = _class_pixel_counts(n_inputs)
     n_total_pixels = config.CCD_SIZE * config.CCD_SIZE
 
     rng = np.random.default_rng(seed)
-    chosen = rng.choice(n_total_pixels, size=n_classes * n_per_class, replace=False)
+    chosen = rng.choice(n_total_pixels, size=n_inputs, replace=False)
 
     class_pixels = []
+    offset = 0
     for c in range(n_classes):
-        block = chosen[c * n_per_class:(c + 1) * n_per_class]
+        count = class_counts[c]
+        block = chosen[offset:offset + count]
         class_pixels.append(torch.tensor(np.sort(block), dtype=torch.long,
                                           device=config.DEVICE))
-        print(f"[PIXEL] class{c}: {n_per_class}ピクセルをランダムに割り当て")
+        offset += count
 
-    return class_pixels, n_classes * n_per_class
+    print(f"[PIXEL] CCD全{n_total_pixels}画素から{n_inputs}画素をランダムに選択")
+    return class_pixels, n_inputs
 
 
 class IntensityRecorder:
-    """カメラ強度をクラス別に貯めるバッファ。
+    """旧方式の強度ベース選択用に、カメラ強度をクラス別に貯めるバッファ。
 
-    現在の用途は選択ピクセルの配置図を描くことのみで、**学習には影響しない**。
-    撮影済みの画像を貯めるだけなので追加のショットは発生しない。
-    図を出した時点で蓄積を止め、メモリを解放する。
+    現行のランダム選択を使う学習経路では生成されない。後方互換用の
+    :meth:`select_class_pixels` を明示的に使う場合だけ必要になる。
 
     Note:
         蓄積時に CPU へ退避する（``.detach().cpu()``）。
@@ -118,12 +135,12 @@ class IntensityRecorder:
             class_pixels (list[torch.Tensor]): クラスごとの画素インデックス。
 
         Note:
-            ``selected_pixels.png`` / ``.html`` を
+            ``selected_pixels.png`` / ``.html`` を共通CCDマスクとして
             :data:`~modules_basic.config.RESULTS_DIR` に生成する。
         """
         if not self._active:
             return
-        visualize.save_pixel_selection(class_pixels, self.class_mean_maps())
+        visualize.save_pixel_selection(class_pixels)
         # 以降は不要なので蓄積を停止してメモリを解放する
         self._active = False
         self._images = {c: [] for c in range(config.NUM_CLASSES)}
@@ -141,7 +158,8 @@ class IntensityRecorder:
         1. クラスごとに平均強度画像を作る
         2. ピーク強度が高いクラスから順に選択権を与える
         3. 各クラスは「まだどのクラスにも取られていない」明るいピクセルを
-           :data:`~modules_basic.config.PIXELS_PER_CLASS` 個確保する
+           :data:`~modules_basic.config.MLP_INPUT_PIXELS` をクラス間で均等配分した数だけ
+           確保する
 
         Returns:
             tuple[list[torch.Tensor], int]: ``(class_pixels, n_total)``
@@ -170,6 +188,7 @@ class IntensityRecorder:
 
         taken = set()
         class_pixels = [None] * config.NUM_CLASSES
+        class_counts = _class_pixel_counts(config.MLP_INPUT_PIXELS)
         for c in peak_order:
             brightness_order = mean_maps[c].flatten().argsort(descending=True).tolist()
             chosen = []
@@ -177,12 +196,12 @@ class IntensityRecorder:
                 if pixel not in taken:
                     chosen.append(pixel)
                     taken.add(pixel)
-                if len(chosen) == config.PIXELS_PER_CLASS:
+                if len(chosen) == class_counts[c]:
                     break
             class_pixels[c] = torch.tensor(chosen, dtype=torch.long, device=config.DEVICE)
             mean_val = mean_maps[c].flatten()[class_pixels[c]].mean()
             print(f"[PIXEL] class{c}: {len(chosen)}ピクセル確保（平均強度 {mean_val:.3f}）")
 
-        visualize.save_pixel_selection(class_pixels, mean_maps)
+        visualize.save_pixel_selection(class_pixels)
         n_total = sum(len(p) for p in class_pixels)
         return class_pixels, n_total

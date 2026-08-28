@@ -11,21 +11,20 @@ Plotly で描画し、図はすべて :data:`~modules_basic.config.RESULTS_DIR` 
 対象               カラーマップ
 ================== ==============================================
 SLM位相パターン    虹色（Jet）／白黒（Greys）の2種類を出力
-カメラ強度マップ   白黒（グレースケール、明るいほど白）
+選択CCDピクセル    白地に青（選択位置）
 混同行列           Blues（単色の量的表現）
 学習曲線           系列色の実線＋薄い背景（損失=青、精度=緑）
 ================== ==============================================
 
-選択ピクセルは強度マップの **上に重ねて** 表示し、どの位置が選ばれたかを
-文脈で分かるようにする。学習曲線は per-batch の生データを太線で描く
-（移動平均は重ねない）。
+選択ピクセルはCCD全体の共通マスクとして1枚にまとめる。学習曲線は
+per-batch の生データを太線で描く（移動平均は重ねない）。
 
 生成されるファイル
 ------------------
 ========================================= ==========================
 ファイル                                  生成タイミング
 ========================================= ==========================
-``selected_pixels.png`` / ``.html``       Epoch 1 終了時
+``selected_pixels.png`` / ``.html``       学習開始前
 ``training_curves.png`` / ``.html``       学習・評価完了後
 ``confusion_matrix.png`` / ``.html``      学習・評価完了後
 ``W_phase_final.pth``                     学習・評価完了後
@@ -57,9 +56,8 @@ GRID        = "#a7a7a7"
 LOSS_COLOR = "#2563eb"  # 青
 ACC_COLOR  = "#059669"  # 緑
 
-# クラス別のマーカー色（強度マップ上でも視認できる高コントラスト色）
-CLASS_COLORS = ["#ef4444", "#0059ff", "#f59e0b", "#a855f7",
-                "#ec4899", "#10b981", "#6366f1", "#f97316"]
+SELECTED_PIXEL_COLOR = "#2563eb"
+UNSELECTED_PIXEL_COLOR = "#f8fafc"
 
 
 def _rgba(hex_color, alpha):
@@ -102,12 +100,6 @@ def _save(fig, name):
 
 def _to_numpy(x):
     return x.detach().cpu().numpy() if isinstance(x, torch.Tensor) else np.asarray(x)
-
-
-def _pixels_to_coords(pixel_indices):
-    """フラットな画素インデックスを (row, col) の配列に変換する。"""
-    idx = _to_numpy(pixel_indices)
-    return idx // config.CCD_SIZE, idx % config.CCD_SIZE
 
 
 # ============================================================
@@ -174,66 +166,69 @@ def _add_curve(fig, values, color, row):
 # ピクセル選択結果
 # ============================================================
 
-def save_pixel_selection(class_pixels, mean_maps):
-    """クラスごとの平均強度マップに、選択されたピクセルを重ねて表示する。
+def save_pixel_selection(class_pixels):
+    """MLPへ入力する全選択ピクセルを1枚のCCDマスクとして表示する。
 
-    クラスごとに1パネルを作り、下層に平均強度ヒートマップ（白黒）、
-    上層に選択ピクセルを白枠付きの色付き四角で描く。
-    全パネルで ``zmin`` / ``zmax`` を共有するため、クラス間の明るさを
-    直接比較できる。
+    内部では選択インデックスをクラス別リストとして保持しているが、MLPは
+    それらを連結して全て使用する。この図も実際の入力と同じくリストの和集合を
+    1枚の ``CCD_SIZE × CCD_SIZE`` グリッドに表示する。
 
     Args:
-        class_pixels (list[torch.Tensor]): クラスごとの画素インデックス。
-        mean_maps (torch.Tensor): クラスごとの平均強度
-            ``(NUM_CLASSES, CCD_SIZE, CCD_SIZE)``。
+        class_pixels (list[torch.Tensor]): 内部でクラス別に保持されている
+            選択画素インデックス。全要素を連結して表示する。
 
     Note:
-        ``selected_pixels.png`` / ``.html`` を生成する
-        （``360 × NUM_CLASSES + 120`` × 460 px）。
-
-        図の下部にクラス色の凡例を表示する。学習曲線と異なり凡例を残すのは、
-        どの色がどのクラスかを示す唯一の手段のため。
-
-        画像の慣習に合わせて行0を上に表示し（``autorange="reversed"``）、
-        縦横比を1:1に固定して画素が正方形に見えるようにしている。
+        ``selected_pixels.png`` / ``.html`` を生成する（760 × 760 px）。
+        HTMLでは各セルにホバーすると行、列、flatten後のインデックス、
+        選択状態を確認できる。
     """
-    n = config.NUM_CLASSES
-    mean_maps = _to_numpy(mean_maps)
-    zmin, zmax = float(mean_maps.min()), float(mean_maps.max())
+    n = config.CCD_SIZE
+    selected = np.unique(np.concatenate([
+        _to_numpy(pixels).astype(np.int64, copy=False)
+        for pixels in class_pixels
+    ]))
+    if selected.size == 0:
+        raise ValueError("選択ピクセルがありません")
+    if selected.min() < 0 or selected.max() >= n * n:
+        raise ValueError(f"選択ピクセルは0～{n * n - 1}の範囲にしてください")
 
-    fig = make_subplots(
-        rows=1, cols=n, horizontal_spacing=0.06,
-        subplot_titles=[f"Class {c} — selected {config.PIXELS_PER_CLASS}px" for c in range(n)],
-    )
+    mask = np.zeros((n, n), dtype=np.uint8)
+    mask.flat[selected] = 1
+    flat_indices = np.arange(n * n).reshape(n, n)
 
-    for c in range(n):
-        fig.add_trace(
-            go.Heatmap(z=mean_maps[c], colorscale="Greys", reversescale=True,  # 明るいほど白
-                       zmin=zmin, zmax=zmax, showscale=(c == n - 1),
-                       colorbar=_colorbar("intensity"),
-                       hovertemplate="row %{y}<br>col %{x}<br>intensity %{z:.2f}<extra></extra>"),
-            row=1, col=c + 1,
-        )
-        rows, cols = _pixels_to_coords(class_pixels[c])
-        fig.add_trace(
-            go.Scatter(x=cols, y=rows, mode="markers", name=f"Class {c}",
-                       marker=dict(color=CLASS_COLORS[c % len(CLASS_COLORS)], size=9,
-                                   symbol="square",
-                                   line=dict(color="white", width=1.2)),
-                       hovertemplate=f"Class {c}<br>row %{{y}}<br>col %{{x}}<extra></extra>"),
-            row=1, col=c + 1,
-        )
+    fig = go.Figure(go.Heatmap(
+        z=mask,
+        customdata=flat_indices,
+        zmin=0,
+        zmax=1,
+        colorscale=[
+            [0.0, UNSELECTED_PIXEL_COLOR],
+            [0.499, UNSELECTED_PIXEL_COLOR],
+            [0.5, SELECTED_PIXEL_COLOR],
+            [1.0, SELECTED_PIXEL_COLOR],
+        ],
+        showscale=False,
+        xgap=0.5,
+        ygap=0.5,
+        hovertemplate=(
+            "row %{y}<br>col %{x}<br>index %{customdata}"
+            "<br>selected %{z}<extra></extra>"
+        ),
+    ))
 
-    # 画像の向き（行0を上）に合わせ、正方形のアスペクト比にする
-    fig.update_yaxes(autorange="reversed", scaleanchor="x", scaleratio=1,
-                    showgrid=False, showticklabels=False, zeroline=False)
-    fig.update_xaxes(showgrid=False, showticklabels=False, zeroline=False)
+    # 画像の慣習に合わせて行0を上に置き、CCD全体を正方形で表示する。
+    tick_values = list(range(0, n, 16))
+    fig.update_xaxes(title_text="CCD column", range=[-0.5, n - 0.5],
+                     tickmode="array", tickvals=tick_values,
+                     showgrid=False, zeroline=False)
+    fig.update_yaxes(title_text="CCD row", range=[n - 0.5, -0.5],
+                     tickmode="array", tickvals=tick_values,
+                     scaleanchor="x", scaleratio=1, showgrid=False, zeroline=False)
 
-    _apply_layout(fig, "Pixel selection result", height=460, width=360 * n + 120)
-    for annotation in fig.layout.annotations:
-        annotation.font.update(size=14, color=INK)
-    fig.update_layout(legend=dict(orientation="h", yanchor="bottom", y=-0.12,
-                                  xanchor="center", x=0.5))
+    total_pixels = n * n
+    title = f"Selected CCD pixels — {selected.size:,} / {total_pixels:,}"
+    _apply_layout(fig, title, height=760, width=760)
+    fig.update_layout(showlegend=False)
     _save(fig, "selected_pixels")
 
 
