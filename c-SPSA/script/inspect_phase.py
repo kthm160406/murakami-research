@@ -8,11 +8,7 @@
 W_phase_final.pth を自動で探す。生成した図は、読み込んだ .pth と同じ
 ディレクトリに保存する。
 
-使い方:
-    python script\\inspect_phase.py
-        最新の実行結果の W_phase_final.pth を見る
-    python script\\inspect_phase.py results\\sim_..._20260724_163045\\W_phase_final.pth
-        任意のファイルを指定する
+実行コマンドはプロジェクトルートの README.md にまとめてある。
 """
 import sys
 from pathlib import Path

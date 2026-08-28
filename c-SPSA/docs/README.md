@@ -5,15 +5,13 @@
 
 ## ビルド
 
-```powershell
-cd C:\Users\takab\Desktop\murakami_vscode\c-SPSA
-uv run sphinx-build -b html docs docs/_build/html
-```
+ビルドと表示に使うコマンドは、プロジェクトルートの
+[`README.md`](../../README.md#sphinxドキュメントの生成) にまとめてある。
+すべてリポジトリルートから相対パスで実行する。
 
-生成された `docs/_build/html/index.html` をブラウザで開く。
-
-VS Code なら、エクスプローラで `index.html` を右クリック →
-「Open with Live Server」または `start docs\_build\html\index.html` でも開ける。
+生成先は `c-SPSA/docs/_build/html/index.html`。
+VS Code では、エクスプローラで `index.html` を右クリックして
+「Open with Live Server」でも開ける。
 
 ## 構成
 

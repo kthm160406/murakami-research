@@ -1,12 +1,7 @@
 """Sphinx の設定。
 
 ドキュメントはコード中の Google スタイル docstring から自動生成する。
-ビルド方法::
-
-    cd c-SPSA
-    uv run sphinx-build -b html docs docs/_build/html
-
-生成された docs/_build/html/index.html をブラウザで開く。
+ビルドと表示に使うコマンドはプロジェクトルートの README.md にまとめてある。
 """
 import sys
 from pathlib import Path

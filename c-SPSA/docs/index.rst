@@ -18,12 +18,8 @@ MNIST 手書き数字の分類が成立することを確認するコードの�
 ビルド方法
 ----------
 
-.. code-block:: powershell
-
-   cd C:\\Users\\takab\\Desktop\\murakami_vscode\\c-SPSA
-   uv run sphinx-build -b html docs docs/_build/html
-
-生成された ``docs/_build/html/index.html`` をブラウザで開く。
+ビルドと表示に使うコマンドは、プロジェクトルートの ``README.md`` にまとめてある。
+生成先は ``c-SPSA/docs/_build/html/index.html``。
 
 索引
 ----

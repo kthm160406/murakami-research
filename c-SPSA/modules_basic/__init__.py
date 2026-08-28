@@ -96,11 +96,7 @@ MNIST手書き数字の分類が成立することを確認する。
 
 実行方法
 --------
-.. code-block:: powershell
-
-    cd C:\\Users\\takab\\Desktop\\murakami_vscode\\c-SPSA
-    uv run python script\\basic_cspsa.py
-
+実行コマンドはプロジェクトルートの ``README.md`` にまとめてある。
 実行モードは :data:`modules_basic.config.MODE` で切り替える。
 ``"sim"`` は PC 単体で完結し、``"real"`` は MATLAB 経由で実機を制御する。
 

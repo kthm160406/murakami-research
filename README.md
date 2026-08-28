@@ -20,15 +20,20 @@
 └── BP/                 # 別テーマ用
 ```
 
-## セットアップ（クローン後）
+## コマンド一覧
 
-### 1. uv を入れる（未導入の場合）
+特記がない限り、以下のコマンドはすべて**リポジトリルート**から実行します。
+実機固有のMATLABディレクトリを除き、パスはリポジトリルートからの相対パスです。
+
+### セットアップ（クローン後）
+
+#### 1. uv を入れる（未導入の場合）
 
 ```powershell
 winget install --id astral-sh.uv -e
 ```
 
-### 2. 依存関係を復元する
+#### 2. 依存関係を復元する
 
 **PCの種類によってコマンドが変わります。**
 
@@ -42,18 +47,7 @@ winget install --id astral-sh.uv -e
 `matlabengine` は MATLAB 本体のローカルインストールが前提のため、オプション依存に
 しています。MATLAB の無い PC で `--extra matlab` を付けるとインストールに失敗します。
 
-### 3. 実機PCの場合のみ: MATLAB の場所を指定
-
-`.m` ファイル群の場所が既定（`C:\Users\takab\Desktop\vscode_matlab`）と異なる場合、
-環境変数で上書きできます。
-
-```powershell
-$env:CSPSA_MATLAB_DIR = "D:\path\to\vscode_matlab"
-```
-
-恒久的に設定するには、Windowsのシステム環境変数に登録してください。
-
-### 4. 実行モードを選ぶ
+### 実行モードの選択
 
 `c-SPSA/modules_basic/config.py` の `MODE` を編集します。
 
@@ -62,26 +56,67 @@ MODE = "sim"    # シミュレーション（PC単体で完結）
 MODE = "real"   # 実機（SLM・カメラ・MATLABが必要）
 ```
 
-## 実行
+### シミュレーション実行
+
+`MODE = "sim"` にしてから実行します。
 
 ```powershell
-cd c-SPSA
-uv run python script\basic_cspsa.py
+uv run python c-SPSA\script\basic_cspsa.py
 ```
 
-実行モード（実機 / シミュレーション）は `c-SPSA/modules_basic/config.py` の
-`MODE` で切り替えます。詳細はドキュメントを参照してください。
+### 実機実行
 
-## ドキュメント
+実機PCでは、まずMATLABを含む依存関係を導入します。
+
+```powershell
+uv sync --extra matlab
+```
+
+MATLABの `.m` ファイル群の場所が既定
+（`C:\Users\takab\Desktop\vscode_matlab`）と異なる場合は、実機固有の絶対パスを
+環境変数で指定します。
+
+```powershell
+$env:CSPSA_MATLAB_DIR = "D:\path\to\vscode_matlab"
+```
+
+恒久的に設定するには、Windowsのシステム環境変数に登録してください。
+
+`MODE = "real"` にしてから実行します。
+
+```powershell
+uv run python c-SPSA\script\basic_cspsa.py
+```
+
+### 保存済み位相パターンの確認
+
+最新の `W_phase_final.pth` を自動的に探して表示・可視化します。
+
+```powershell
+uv run python c-SPSA\script\inspect_phase.py
+```
+
+任意の結果を指定する場合：
+
+```powershell
+uv run python c-SPSA\script\inspect_phase.py c-SPSA\results\<実行名>\W_phase_final.pth
+```
+
+### Sphinxドキュメントの生成
 
 コード中のdocstringからSphinxでHTMLを生成します。
 
 ```powershell
-cd c-SPSA
-uv run sphinx-build -b html docs docs/_build/html
+uv run sphinx-build -b html c-SPSA\docs c-SPSA\docs\_build\html
 ```
 
-生成された `docs/_build/html/index.html` をブラウザで開きます。
+生成したドキュメントを既定のブラウザで開く場合：
+
+```powershell
+start c-SPSA\docs\_build\html\index.html
+```
+
+生成先は `c-SPSA/docs/_build/html/index.html` です。
 仕様を更新するときは、コード側のdocstringを編集してください。
 
 ## Git管理外のファイル
