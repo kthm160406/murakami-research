@@ -62,6 +62,108 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 `basic_cspsa.py`の`--mode`と`--pixel-optimization-results`を使うと、`MODE`、
 入力数、座標、MLP構成をその実行だけ自動設定できます。config.py自体は書き換えません。
 
+## 最初から実行する手順
+
+以下はすべてリポジトリルートで実行します。`<sim学習結果>`と`<最適化結果>`は、
+実行時に表示される`c-SPSA/results/`内のディレクトリ名へ置き換えてください。
+
+### sim：学習・最適化・比較
+
+1. 環境を準備します。
+
+   ```powershell
+   uv sync
+   ```
+
+2. `config.py`で実験条件を設定します。少なくとも`SLM_SIZE`、`CCD_SIZE`、
+   `NUM_CLASSES`、データ枚数、`EPOCHS`、`NUM_CLUSTERS`を確認し、最適化座標を
+   まだ使わない最初の学習では`MLP_PIXEL_INDICES = None`にします。
+   `INITIAL_PHASE_SEED`と`CLUSTER_KMEANS_SEED`は、後の比較が終わるまで変更しません。
+   実測TMを使う場合は、対応する2ファイルを`c-SPSA/data/TM/`へ配置します。
+
+3. 最適化元となるモデルを学習・テストします。
+
+   ```powershell
+   uv run python c-SPSA\scripts\basic_cspsa.py --mode sim
+   ```
+
+   TPとMLPを新規学習し、`sim_Nslm...`結果ディレクトリを作成します。
+   ログに表示される初期TPシードとクラスタ分割IDも記録されます。
+
+4. 手順3の学習済みTPを使い、MLP入力ピクセル数と座標を最適化します。
+
+   ```powershell
+   uv run python c-SPSA\scripts\optimize_pixels.py c-SPSA\results\<sim学習結果>
+   ```
+
+   `pixel_optimization_Nslm...`結果ディレクトリに、推奨ピクセル数、座標、ログ、
+   再学習コマンドが保存されます。この最適化はsim専用です。
+
+5. 推奨座標を使い、TPとMLPを最初から再学習します。
+
+   ```powershell
+   uv run python c-SPSA\scripts\basic_cspsa.py --mode sim --pixel-optimization-results c-SPSA\results\<最適化結果>
+   ```
+
+6. 同じ入力数・MLP構成、同じ初期TP・クラスタ分割で、座標だけをランダムにして
+   比較実験を行います。
+
+   ```powershell
+   uv run python c-SPSA\scripts\basic_cspsa.py --mode sim --pixel-optimization-results c-SPSA\results\<最適化結果> --random-pixel-coordinates
+   ```
+
+7. 手順5と6の`execution_log.txt`で、`クラスタ分割ID`が同一であることを確認してから
+   テスト精度を比較します。IDが異なる場合は`INITIAL_PHASE_SEED`、
+   `CLUSTER_KMEANS_SEED`、`NUM_CLUSTERS`が両実行で同じか確認してください。
+
+### real：実機で新規学習・比較
+
+1. MATLAB実機用の依存関係を準備し、MATLAB Engineを確認します。
+
+   ```powershell
+   uv sync --extra matlab
+   uv run python -c "import matlab.engine; print('MATLAB Engine OK')"
+   ```
+
+2. MATLAB連携ファイルのディレクトリを設定します。
+
+   ```powershell
+   $env:CSPSA_MATLAB_DIR = "D:\path\to\vscode_matlab"
+   ```
+
+   このディレクトリには`matlab_init.m`と`slm_camera_sync_realimag_phase4.m`が必要です。
+   MATLAB側の`save_dir`、SLM番号、露光、ゲイン、カメラROIも実機に合わせます。
+
+3. `config.py`の`SLM_SIZE`、`CCD_SIZE`、`NUM_CLASSES`、データ枚数、`EPOCHS`を確認します。
+   simの最適化結果を使う場合、SLM・CCDサイズとクラス数は最適化元と一致させます。
+   最初はデータ枚数と`EPOCHS`を小さくして、SLM表示と撮影経路を確認してください。
+
+4. simで得た推奨座標を使う場合は、次のコマンドで実機上のTPとMLPを新規学習します。
+
+   ```powershell
+   uv run python c-SPSA\scripts\basic_cspsa.py --mode real --pixel-optimization-results c-SPSA\results\<最適化結果>
+   ```
+
+   simのTPを固定して転用する処理ではありません。実機測定に基づいてTPをc-SPSA、
+   MLPをAdamで最初から学習します。simで最適化した座標は、実機との光学差により
+   必ずしも実機で最適とは限りません。
+
+5. 実機でも座標だけをランダムにした比較を行う場合は、同じ最適化結果へ
+   `--random-pixel-coordinates`を追加します。
+
+   ```powershell
+   uv run python c-SPSA\scripts\basic_cspsa.py --mode real --pixel-optimization-results c-SPSA\results\<最適化結果> --random-pixel-coordinates
+   ```
+
+   最適化座標の実行とクラスタ分割IDが一致していることを確認してから精度を比較します。
+
+6. 最適化結果を使わず、config.pyのピクセル数・座標設定で実機学習する場合は
+   次を実行します。
+
+   ```powershell
+   uv run python c-SPSA\scripts\basic_cspsa.py --mode real
+   ```
+
 ## コマンド早見表
 
 `<最適化結果>`は`c-SPSA/results/pixel_optimization_...`ディレクトリです。
@@ -73,6 +175,7 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 | sim | 新規学習 | 最適化座標 | `basic_cspsa.py --mode sim --pixel-optimization-results <最適化結果>` |
 | real | 新規学習 | 最適化座標 | `basic_cspsa.py --mode real --pixel-optimization-results <最適化結果>` |
 | sim | 新規学習 | 同数のランダム座標 | 上のsimコマンドに`--random-pixel-coordinates`を追加 |
+| real | 新規学習 | 同数のランダム座標 | 上のrealコマンドに`--random-pixel-coordinates`を追加 |
 
 実際には各スクリプト名の前へ次を付けます。
 
