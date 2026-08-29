@@ -242,6 +242,79 @@ def evaluate_candidate(model, features, labels, batch_size=256):
     return correct / len(labels)
 
 
+def evaluate_selected_input_nodes(
+    input_nodes,
+    train_pool,
+    train_labels,
+    validation_pool,
+    validation_labels,
+    test_pool,
+    test_labels,
+    hidden_dims,
+    dropout,
+    settings,
+):
+    """採用ピクセル数を探索未使用のテストデータで最終評価する。
+
+    TPEの目的関数と同じマスクシードごとにMLPを学習し直す。学習中の
+    early stoppingには検証データだけを使い、テストデータは最良重みが
+    決まった後の精度計算にのみ使用する。
+
+    Args:
+        input_nodes (int): TPEが採用したMLP入力ピクセル数。
+        train_pool (torch.Tensor): 探索用学習特徴。
+        train_labels (torch.Tensor): 探索用学習ラベル。
+        validation_pool (torch.Tensor): early stopping用検証特徴。
+        validation_labels (torch.Tensor): 検証ラベル。
+        test_pool (torch.Tensor): 探索中に使用していない最終テスト特徴。
+        test_labels (torch.Tensor): 最終テストラベル。
+        hidden_dims (tuple[int, ...]): MLPの隠れ層構成。
+        dropout (float): MLPのDropout率。
+        settings (PixelSearchSettings): 探索・学習設定。
+
+    Returns:
+        tuple[float, float, list[float]]: マスク間の平均テスト精度、標準偏差、
+        および各マスクのテスト精度。精度の値域は0～1。
+    """
+    available_pixels = train_pool.shape[1]
+    if validation_pool.shape[1] != available_pixels or test_pool.shape[1] != available_pixels:
+        raise ValueError("学習・検証・テスト特徴のCCD画素数が一致しません")
+    settings.validate(available_pixels)
+
+    test_accuracies = []
+    for seed in settings.mask_seeds:
+        columns = subset_columns(available_pixels, input_nodes, seed)
+        _, best_state_dict = train_candidate(
+            train_pool[:, columns],
+            train_labels,
+            validation_pool[:, columns],
+            validation_labels,
+            hidden_dims,
+            dropout,
+            settings.epochs,
+            settings.early_stopping_patience,
+            settings.batch_size,
+            seed,
+        )
+        model = MLPClassifier(
+            input_nodes, hidden_dims=hidden_dims, dropout=dropout
+        ).to(config.DEVICE)
+        model.load_state_dict(best_state_dict)
+        accuracy = evaluate_candidate(
+            model,
+            test_pool[:, columns],
+            test_labels,
+            batch_size=settings.batch_size,
+        )
+        test_accuracies.append(accuracy)
+
+    return (
+        float(np.mean(test_accuracies)),
+        float(np.std(test_accuracies)),
+        test_accuracies,
+    )
+
+
 def run_tpe_search(
     train_pool,
     train_labels,

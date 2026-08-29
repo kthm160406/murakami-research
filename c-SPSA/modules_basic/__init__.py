@@ -75,6 +75,8 @@ MNIST手書き数字の分類が成立することを確認する。
      - 光学系（MATLAB実機 / TMシミュレーション）
    * - :mod:`~modules_basic.datasets`
      - MNISTの読み込みと位相符号化
+   * - :mod:`~modules_basic.execution_log`
+     - ターミナル出力と例外のテキストログ保存
    * - :mod:`~modules_basic.clustering`
      - SLM画素のクラスタ分割と更新クラスタ選択
    * - :mod:`~modules_basic.spsa`

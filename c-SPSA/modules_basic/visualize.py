@@ -12,6 +12,7 @@ Plotly で描画し、図はすべて :data:`~modules_basic.config.RESULTS_DIR` 
 ================== ==============================================
 SLM位相パターン    虹色（Jet）／白黒（Greys）の2種類を出力
 選択CCDピクセル    白地に青（選択位置）
+クラス別CCD強度    Inferno（暗→明）＋選択ピクセル位置
 混同行列           Blues（単色の量的表現）
 学習曲線           系列色の実線＋薄い背景（損失=青、精度=緑）
 ================== ==============================================
@@ -25,6 +26,8 @@ per-batch の生データを太線で描く（移動平均は重ねない）。
 ファイル                                  生成タイミング
 ========================================= ==========================
 ``selected_pixels.png`` / ``.html``       学習開始前
+``execution_log.txt``                     実行開始から終了まで
+``class_intensity_distributions.png`` / ``.html`` 学習・評価完了後
 ``training_curves.png`` / ``.html``       学習・評価完了後
 ``confusion_matrix.png`` / ``.html``      学習・評価完了後
 ``W_phase_final.pth``                     学習・評価完了後
@@ -230,6 +233,149 @@ def save_pixel_selection(class_pixels):
     _apply_layout(fig, title, height=760, width=760)
     fig.update_layout(showlegend=False)
     _save(fig, "selected_pixels")
+
+
+# ============================================================
+# クラス別の最終CCD強度分布
+# ============================================================
+
+def save_class_intensity_distributions(intensity, labels, class_pixels=None):
+    """学習済み位相によるCCD強度をクラス別に平均して保存する。
+
+    テスト推論で実際に分類器へ渡した正規化後強度を使用する。全クラスで
+    ``0～10`` の共通カラースケールを使うため、空間分布を同じ基準で比較できる。
+    ``class_pixels`` が指定された場合は、MLP入力位置を水色の円で重ねる。
+
+    Args:
+        intensity (torch.Tensor): テスト画像ごとのCCD強度
+            ``(N, CCD_SIZE, CCD_SIZE)``。値域は ``[0, 10]``。
+        labels (torch.Tensor): 正解クラス ``(N,)``。
+        class_pixels (list[torch.Tensor], optional): MLP入力として選択された
+            CCD画素。内部のクラス別区分は使わず、全画素を同じ印で表示する。
+
+    Note:
+        ``class_intensity_distributions.png`` / ``.html`` を生成する。
+        表示するのは個々の画像ではなく、各クラスのテスト画像に対する平均強度。
+    """
+    values = _to_numpy(intensity)
+    targets = _to_numpy(labels).astype(np.int64, copy=False)
+    expected_shape = (config.CCD_SIZE, config.CCD_SIZE)
+    if values.ndim != 3 or tuple(values.shape[1:]) != expected_shape:
+        raise ValueError(
+            f"CCD強度は(N, {config.CCD_SIZE}, {config.CCD_SIZE})にしてください: "
+            f"{values.shape}"
+        )
+    if targets.ndim != 1 or len(targets) != len(values):
+        raise ValueError("CCD強度とラベルのサンプル数が一致しません")
+
+    n_classes = config.NUM_CLASSES
+    class_maps = []
+    class_counts = []
+    for class_id in range(n_classes):
+        class_values = values[targets == class_id]
+        if len(class_values) == 0:
+            raise ValueError(f"クラス{class_id}のテスト画像がありません")
+        class_maps.append(class_values.mean(axis=0))
+        class_counts.append(len(class_values))
+
+    n_cols = int(np.ceil(np.sqrt(n_classes)))
+    n_rows = int(np.ceil(n_classes / n_cols))
+    titles = [
+        f"Class {class_id} mean (n={class_counts[class_id]})"
+        for class_id in range(n_classes)
+    ]
+    titles.extend([""] * (n_rows * n_cols - n_classes))
+    fig = make_subplots(
+        rows=n_rows,
+        cols=n_cols,
+        subplot_titles=titles,
+        horizontal_spacing=0.08,
+        vertical_spacing=0.12,
+    )
+
+    if class_pixels is not None:
+        selected = np.unique(np.concatenate([
+            _to_numpy(pixels).astype(np.int64, copy=False)
+            for pixels in class_pixels
+        ]))
+        selected_x = selected % config.CCD_SIZE
+        selected_y = selected // config.CCD_SIZE
+    else:
+        selected_x = selected_y = np.array([], dtype=np.int64)
+
+    for class_id, class_map in enumerate(class_maps):
+        row = class_id // n_cols + 1
+        col = class_id % n_cols + 1
+        fig.add_trace(
+            go.Heatmap(
+                z=class_map,
+                coloraxis="coloraxis",
+                hovertemplate=(
+                    f"class {class_id}<br>row %{{y}}<br>col %{{x}}"
+                    "<br>mean intensity %{z:.3f}<extra></extra>"
+                ),
+            ),
+            row=row,
+            col=col,
+        )
+        if selected_x.size:
+            fig.add_trace(
+                go.Scatter(
+                    x=selected_x,
+                    y=selected_y,
+                    mode="markers",
+                    name="MLP input pixels",
+                    legendgroup="selected_pixels",
+                    showlegend=class_id == 0,
+                    marker=dict(
+                        symbol="circle-open",
+                        size=6,
+                        color="#22d3ee",
+                        line=dict(color="#22d3ee", width=1.5),
+                    ),
+                    hovertemplate="selected row %{y}<br>col %{x}<extra></extra>",
+                ),
+                row=row,
+                col=col,
+            )
+
+        axis_number = class_id + 1
+        x_axis = "x" if axis_number == 1 else f"x{axis_number}"
+        fig.update_xaxes(
+            title_text="CCD column",
+            range=[-0.5, config.CCD_SIZE - 0.5],
+            showgrid=False,
+            zeroline=False,
+            row=row,
+            col=col,
+        )
+        fig.update_yaxes(
+            title_text="CCD row",
+            range=[config.CCD_SIZE - 0.5, -0.5],
+            scaleanchor=x_axis,
+            scaleratio=1,
+            showgrid=False,
+            zeroline=False,
+            row=row,
+            col=col,
+        )
+
+    fig.update_layout(
+        coloraxis=dict(
+            colorscale="Inferno",
+            cmin=0,
+            cmax=10,
+            colorbar=_colorbar("normalized intensity", thickness=16),
+        ),
+        legend=dict(orientation="h", x=0.5, xanchor="center", y=-0.08),
+    )
+    _apply_layout(
+        fig,
+        "Class-wise mean CCD intensity — MNIST phase + learned TP",
+        height=390 * n_rows,
+        width=420 * n_cols + 80,
+    )
+    _save(fig, "class_intensity_distributions")
 
 
 # ============================================================

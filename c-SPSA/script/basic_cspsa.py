@@ -12,6 +12,8 @@ MODE で切り替える。ハイパーパラメータもすべて config.py に�
     5. 学習曲線、学習済み位相、MLPチェックポイントを results/ に保存する
 """
 import sys
+import traceback
+from datetime import datetime
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
@@ -21,6 +23,7 @@ import torch
 
 from modules_basic import config, inspection, visualize
 from modules_basic.datasets import indices_by_class, load_mnist, make_subset
+from modules_basic.execution_log import tee_console_output
 from modules_basic.optics import OpticalSystem
 from modules_basic.trainer import Trainer
 
@@ -76,7 +79,7 @@ def main():
 
         # --- 4. テスト評価 ---
         print(f"\n[EVAL] テストデータ {len(test_labels)}枚で評価します")
-        predictions = trainer.predict(test_images)
+        predictions, test_intensity = trainer.predict_with_intensity(test_images)
         accuracy = 100 * (predictions == test_labels).float().mean().item()
         print(f"[EVAL] テスト精度: {accuracy:.2f}%  "
               f"(訓練ベスト: {trainer.best_accuracy:.2f}%)")
@@ -88,6 +91,11 @@ def main():
         # --- 5. 結果保存 ---
         visualize.save_training_curves(trainer.loss_log, trainer.accuracy_log)
         visualize.save_confusion_matrix(matrix)
+        visualize.save_class_intensity_distributions(
+            test_intensity,
+            test_labels,
+            trainer.class_pixels,
+        )
         config.RESULTS_DIR.mkdir(parents=True, exist_ok=True)
         phase_path = config.RESULTS_DIR / "W_phase_final.pth"
         torch.save(trainer.W, phase_path)
@@ -120,5 +128,31 @@ def main():
     print("\n[DONE] 完了")
 
 
+def run_with_log():
+    """通常実行の端末出力をresults内のテキストログへ同時保存する。"""
+    log_path = config.RESULTS_DIR / "execution_log.txt"
+    exit_code = 0
+    with tee_console_output(log_path) as resolved_log_path:
+        started_at = datetime.now().astimezone()
+        print(f"[LOG] 実行ログ: {resolved_log_path}")
+        print(f"[LOG] 開始時刻: {started_at.isoformat(timespec='seconds')}")
+        try:
+            main()
+        except KeyboardInterrupt:
+            exit_code = 130
+            print("\n[ERROR] ユーザー操作により実行が中断されました", file=sys.stderr)
+            traceback.print_exc()
+        except BaseException:
+            exit_code = 1
+            print("\n[ERROR] 実行中に例外が発生しました", file=sys.stderr)
+            traceback.print_exc()
+        finally:
+            finished_at = datetime.now().astimezone()
+            elapsed = (finished_at - started_at).total_seconds()
+            print(f"[LOG] 終了時刻: {finished_at.isoformat(timespec='seconds')}")
+            print(f"[LOG] 実行時間: {elapsed:.1f}秒 / 終了コード: {exit_code}")
+    return exit_code
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(run_with_log())

@@ -3,7 +3,8 @@
 ``basic_cspsa.py`` とは独立して実行する後処理スクリプト。保存済みSLM位相と
 シミュレーション用TMを使い、カメラ全画素からMLPへ接続する入力ノード数を
 Optuna TPEで探索する。探索に関する数値はすべて ``modules_basic/config.py`` で
-設定し、本スクリプトは最終的に推奨ピクセル数だけをターミナルへ表示する。
+設定する。探索後は未使用のMNIST公式テストデータで採用ピクセル数を評価し、
+最終テスト精度と推奨ピクセル数をターミナルへ表示する。
 
 引数なしでは、``classifier_final.pth`` と ``W_phase_final.pth`` の両方を含む
 最新のsim実行結果を自動選択する。
@@ -24,6 +25,7 @@ from modules_basic.optics import OpticalSystem
 from modules_basic.pixel_optimization import (
     PixelSearchSettings,
     capture_feature_pool,
+    evaluate_selected_input_nodes,
     run_tpe_search,
 )
 
@@ -85,7 +87,11 @@ def subset_with_offset(dataset, index_map, start, n_per_class):
 
 
 def build_feature_data(phase):
-    """固定位相とTMで訓練・検証用の全CCD画素特徴を取得する。"""
+    """固定位相とTMで学習・検証・最終テスト用の全CCD画素特徴を取得する。
+
+    MNIST公式訓練データ内で探索用の学習セットと検証セットを重複なく分ける。
+    MNIST公式テストデータはTPE探索に渡さず、採用ピクセル数の最終評価だけに使う。
+    """
     train_dataset, test_dataset = load_mnist()
     train_index_map = indices_by_class(train_dataset)
     test_index_map = indices_by_class(test_dataset)
@@ -97,10 +103,16 @@ def build_feature_data(phase):
         config.PIXEL_SEARCH_TRAIN_SIZE_PER_CLASS,
     )
     validation_images, validation_labels = subset_with_offset(
+        train_dataset,
+        train_index_map,
+        config.PIXEL_SEARCH_TRAIN_SIZE_PER_CLASS,
+        config.PIXEL_SEARCH_VALIDATION_SIZE_PER_CLASS,
+    )
+    test_images, test_labels = subset_with_offset(
         test_dataset,
         test_index_map,
         0,
-        config.PIXEL_SEARCH_VALIDATION_SIZE_PER_CLASS,
+        config.PIXEL_SEARCH_TEST_SIZE_PER_CLASS,
     )
 
     optical = OpticalSystem()
@@ -117,10 +129,23 @@ def build_feature_data(phase):
             phase,
             config.PIXEL_SEARCH_CAPTURE_BATCH_SIZE,
         )
+        test_pool = capture_feature_pool(
+            optical,
+            test_images,
+            phase,
+            config.PIXEL_SEARCH_CAPTURE_BATCH_SIZE,
+        )
     finally:
         optical.close()
 
-    return train_pool, train_labels, validation_pool, validation_labels
+    return (
+        train_pool,
+        train_labels,
+        validation_pool,
+        validation_labels,
+        test_pool,
+        test_labels,
+    )
 
 
 def main():
@@ -157,7 +182,14 @@ def main():
     hidden_dims = tuple(checkpoint["hidden_dims"])
     dropout = float(checkpoint["dropout"])
 
-    train_pool, train_labels, validation_pool, validation_labels = build_feature_data(phase)
+    (
+        train_pool,
+        train_labels,
+        validation_pool,
+        validation_labels,
+        test_pool,
+        test_labels,
+    ) = build_feature_data(phase)
     _, selected_trial, _ = run_tpe_search(
         train_pool,
         train_labels,
@@ -168,6 +200,23 @@ def main():
         settings,
     )
 
+    mean_test_accuracy, std_test_accuracy, _ = evaluate_selected_input_nodes(
+        selected_trial.params["input_nodes"],
+        train_pool,
+        train_labels,
+        validation_pool,
+        validation_labels,
+        test_pool,
+        test_labels,
+        hidden_dims,
+        dropout,
+        settings,
+    )
+
+    print(
+        f"\n最終テスト精度: {mean_test_accuracy * 100:.2f}% "
+        f"± {std_test_accuracy * 100:.2f}%"
+    )
     print(f"\n推奨ピクセル数: {selected_trial.params['input_nodes']}")
 
 

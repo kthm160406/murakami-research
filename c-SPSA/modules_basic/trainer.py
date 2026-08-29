@@ -153,6 +153,22 @@ class Trainer:
             MATLAB へ送ることになり、タイムアウトは ``max(60, N × 0.5)`` 秒。
             メモリや MATLAB 側の制約次第では分割が必要になりうる。
         """
+        predictions, _ = self.predict_with_intensity(images)
+        return predictions
+
+    def predict_with_intensity(self, images):
+        """予測ラベルと、その判定に使用したCCD強度画像を返す。
+
+        学習後のMNIST位相とSLM位相 ``W`` を光学系へ1回だけ入力し、得られた
+        強度を分類と可視化で共有する。実機でも可視化のための追加撮影は行わない。
+
+        Args:
+            images (torch.Tensor): ``(N, 1, SLM_SIZE, SLM_SIZE)``。
+
+        Returns:
+            tuple[torch.Tensor, torch.Tensor]: 予測クラス ``(N,)`` と、モデルが
+            実際に使用した正規化後CCD強度 ``(N, CCD_SIZE, CCD_SIZE)``。
+        """
         was_training = self.classifier.training
         self.classifier.eval()
         try:
@@ -161,7 +177,7 @@ class Trainer:
                 logits = self._classify(intensity)
         finally:
             self.classifier.train(was_training)
-        return logits.argmax(dim=1)
+        return logits.argmax(dim=1), intensity
 
     # ---------------------------------------------------------
     # 学習の内部処理
