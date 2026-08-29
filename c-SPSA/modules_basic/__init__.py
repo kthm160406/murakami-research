@@ -82,7 +82,7 @@ MNIST手書き数字の分類が成立することを確認する。
    * - :mod:`~modules_basic.coordinate_optimization`
      - 固定入力数に対するCCD座標の組合せベイズ最適化
    * - :mod:`~modules_basic.optimization_result`
-     - ピクセル最適化ログから固定TP評価条件を自動復元
+     - ピクセル最適化ログから再学習条件を自動復元
    * - :mod:`~modules_basic.spsa`
      - SPSAゲイン列と摂動ベクトル
    * - :mod:`~modules_basic.classifier`
@@ -90,9 +90,7 @@ MNIST手書き数字の分類が成立することを確認する。
    * - :mod:`~modules_basic.pixel_selection`
      - クラス専用ピクセルの選択
    * - :mod:`~modules_basic.pixel_optimization`
-     - 学習済み位相を固定したMLP入力ピクセル数のTPE探索
-   * - :mod:`~modules_basic.real_evaluation`
-     - 保存済み位相を固定した実機撮影・MLP再学習・最終評価
+     - 学習済み位相から取得した特徴によるMLP入力ピクセル数のTPE探索
    * - :mod:`~modules_basic.trainer`
      - c-SPSA学習ループ
    * - :mod:`~modules_basic.visualize`

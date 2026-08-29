@@ -4,6 +4,8 @@ c-SPSA では SLM の全画素を一度に摂動する代わりに、画素を�
 クラスタに分けて「1回の更新で1クラスタだけ」を摂動する。
 これにより探索が局所化され、更新方向の分散が下がる。
 """
+import hashlib
+
 import numpy as np
 import torch
 from sklearn.cluster import KMeans
@@ -37,7 +39,8 @@ def build_clusters(phase):
         各要素はそのクラスタに属する **flatten 後の画素インデックス** のリスト。
 
     Note:
-        ``random_state=42`` で固定しているため、同じ初期位相なら常に同じ分割になる。
+        ``random_state=CLUSTER_KMEANS_SEED`` で固定しているため、同じ初期位相なら
+        常に同じ分割になる。
 
         初期位相は一様乱数なので特徴1は空間構造を持たない。そのため実質的に
         特徴2〜4（空間座標）が支配的となり、同心円状・領域分割状の
@@ -61,10 +64,27 @@ def build_clusters(phase):
     features = MinMaxScaler().fit_transform(features)
 
     labels = KMeans(
-        n_clusters=config.NUM_CLUSTERS, random_state=42, n_init=10, max_iter=200,
+        n_clusters=config.NUM_CLUSTERS,
+        random_state=config.CLUSTER_KMEANS_SEED,
+        n_init=10,
+        max_iter=200,
     ).fit_predict(features)
 
     return [np.where(labels == k)[0].tolist() for k in range(config.NUM_CLUSTERS)]
+
+
+def cluster_partition_id(clusters, n_pixels):
+    """クラスタ所属を比較するための短いSHA-256識別子を返す。
+
+    クラスタサイズが同じでも所属画素が異なる場合があるため、flatten後の各画素に
+    クラスタ番号を割り当てた配列全体から識別子を計算する。
+    """
+    assignments = np.full(n_pixels, -1, dtype=np.int32)
+    for cluster_id, indices in enumerate(clusters):
+        assignments[np.asarray(indices, dtype=np.int64)] = cluster_id
+    if np.any(assignments < 0):
+        raise ValueError("どのクラスタにも所属していないSLM画素があります")
+    return hashlib.sha256(assignments.tobytes()).hexdigest()[:16]
 
 
 class ClusterScheduler:

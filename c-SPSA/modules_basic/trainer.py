@@ -51,7 +51,7 @@ from tqdm import tqdm
 
 from . import config, visualize
 from .classifier import MLPClassifier, gather_pixels
-from .clustering import ClusterScheduler, build_clusters
+from .clustering import ClusterScheduler, build_clusters, cluster_partition_id
 from .datasets import make_subset
 from .optics import quantize_phase
 from .pixel_selection import select_random_pixels
@@ -68,7 +68,8 @@ class Trainer:
 
     Attributes:
         W (torch.Tensor): **最適化対象** の SLM 位相 ``(SLM_SIZE, SLM_SIZE)``。
-            :math:`[0, 2\\pi)` の一様乱数で初期化される（シード固定なし）。
+            :math:`[0, 2\\pi)` の一様乱数で初期化される。
+            :data:`~modules_basic.config.INITIAL_PHASE_SEED` が同じなら再現可能。
         velocity (torch.Tensor): モメンタム項。``W`` と同형状、0で初期化。
         clusters (list[list[int]]): クラスタ分割。学習中に再構築されない。
         scheduler (~modules_basic.clustering.ClusterScheduler): クラスタ選択器。
@@ -90,21 +91,42 @@ class Trainer:
         self.train_dataset = train_dataset
         self.train_index_map = train_index_map
 
-        # 最適化対象: SLMに足し込む位相パターン（0〜2πで初期化）
-        self.W = torch.rand(config.SLM_SIZE, config.SLM_SIZE, device=config.DEVICE) * 2 * math.pi
+        # 最適化対象: SLMに足し込む位相パターン（0〜2πで初期化）。
+        # 専用Generatorを使い、MLPやピクセル選択の乱数から独立させる。
+        phase_seed = getattr(config, "INITIAL_PHASE_SEED", None)
+        if phase_seed is None:
+            self.W = torch.rand(
+                config.SLM_SIZE, config.SLM_SIZE, device=config.DEVICE
+            ) * 2 * math.pi
+        else:
+            phase_generator = torch.Generator(device=config.DEVICE)
+            phase_generator.manual_seed(phase_seed)
+            self.W = torch.rand(
+                config.SLM_SIZE,
+                config.SLM_SIZE,
+                device=config.DEVICE,
+                generator=phase_generator,
+            ) * 2 * math.pi
+        print(f"[TRAIN] 初期TPシード: {phase_seed}")
         self.velocity = torch.zeros_like(self.W)
 
         # c-SPSA用のクラスタ分割とスケジューラ
         self.clusters = build_clusters(self.W)
+        self.cluster_partition_id = cluster_partition_id(
+            self.clusters, config.SLM_SIZE * config.SLM_SIZE
+        )
         self.scheduler = ClusterScheduler()
         print(f"[TRAIN] クラスタ分割完了: サイズ = {[len(c) for c in self.clusters]}")
+        print(f"[TRAIN] クラスタ分割ID: {self.cluster_partition_id}")
 
         # 分類器は学習開始前に用意する。
         # CCDを均等分割して領域平均を取る方式は、8192画素もの平均で
         # 画像ごとの差が消え、光学系固有の固定バイアスだけが残るため使わない
         # （実機では全画像が同じクラスに判定され、精度がちょうど50%に張り付く）。
         print("[PIXEL] 学習開始前にMLP入力ピクセルを割り当てます")
-        self.class_pixels, n_inputs = select_random_pixels()
+        self.class_pixels, n_inputs = select_random_pixels(
+            seed=getattr(config, "PIXEL_SELECTION_SEED", None)
+        )
         visualize.save_pixel_selection(self.class_pixels)
         self.classifier = MLPClassifier(n_inputs).to(config.DEVICE)
         self.classifier_optim = torch.optim.Adam(

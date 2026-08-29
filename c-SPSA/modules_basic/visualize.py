@@ -22,18 +22,27 @@ per-batch の生データを太線で描く（移動平均は重ねない）。
 
 生成されるファイル
 ------------------
-========================================= ==========================
-ファイル                                  生成タイミング
-========================================= ==========================
-``selected_pixels.png`` / ``.html``       学習開始前
-``execution_log.txt``                     実行開始から終了まで
-``class_intensity_distributions.png`` / ``.html`` 学習・評価完了後
-``training_curves.png`` / ``.html``       学習・評価完了後
-``confusion_matrix.png`` / ``.html``      学習・評価完了後
-``W_phase_final.pth``                     学習・評価完了後
-``W_phase_final.png`` / ``.html``         学習・評価完了後（虹色）
-``W_phase_final_gray.png`` / ``.html``    学習・評価完了後（白黒）
-========================================= ==========================
+.. list-table::
+   :header-rows: 1
+
+   * - ファイル
+     - 生成タイミング
+   * - ``selected_pixels.png`` / ``.html``
+     - 学習開始前
+   * - ``execution_log.txt``
+     - 実行開始から終了まで
+   * - ``class_intensity_distributions.png`` / ``.html``
+     - 学習・評価完了後
+   * - ``training_curves.png`` / ``.html``
+     - 学習・評価完了後
+   * - ``confusion_matrix.png`` / ``.html``
+     - 学習・評価完了後
+   * - ``W_phase_final.pth``
+     - 学習・評価完了後
+   * - ``W_phase_final.png`` / ``.html``
+     - 学習・評価完了後（虹色）
+   * - ``W_phase_final_gray.png`` / ``.html``
+     - 学習・評価完了後（白黒）
 
 Note:
     ``kaleido`` は内部でヘッドレス Chromium を使用する。未導入の場合
@@ -311,8 +320,8 @@ def save_class_intensity_distributions(intensity, labels, class_pixels=None):
                 z=class_map,
                 coloraxis="coloraxis",
                 hovertemplate=(
-                    f"class {class_id}<br>row %{{y}}<br>col %{{x}}"
-                    "<br>mean intensity %{z:.3f}<extra></extra>"
+                    f"class {class_id}<br>CCD row %{{y:.0f}}<br>CCD column %{{x:.0f}}"
+                    "<br>normalized mean intensity %{z:.6f}<extra></extra>"
                 ),
             ),
             row=row,
@@ -333,7 +342,13 @@ def save_class_intensity_distributions(intensity, labels, class_pixels=None):
                         color="#22d3ee",
                         line=dict(color="#22d3ee", width=1.5),
                     ),
-                    hovertemplate="selected row %{y}<br>col %{x}<extra></extra>",
+                    customdata=class_map[selected_y, selected_x],
+                    hovertemplate=(
+                        f"class {class_id} — MLP input pixel"
+                        "<br>CCD row %{y:.0f}<br>CCD column %{x:.0f}"
+                        "<br>normalized mean intensity %{customdata:.6f}"
+                        "<extra></extra>"
+                    ),
                 ),
                 row=row,
                 col=col,

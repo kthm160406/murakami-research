@@ -110,7 +110,7 @@ class LinearClassifier(nn.Module):
 class MLPClassifier(nn.Module):
     """選択ピクセルの強度を分類する多層パーセプトロン。
 
-    先輩版 ``hashiguchi_modules.classifier.OutputLayer`` の構成を踏襲し、
+    先輩版 ``legacy/hashiguchi_modules/classifier.py`` の構成を踏襲し、
     各隠れ層に ``Linear``、``BatchNorm1d``、``ReLU``、任意の
     ``Dropout`` を置く。最終層には活性化関数を付けず、クラスロジットを返す。
 

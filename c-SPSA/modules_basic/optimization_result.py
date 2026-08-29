@@ -1,4 +1,4 @@
-"""ピクセル最適化ログから固定TP評価条件を復元する。"""
+"""ピクセル最適化ログから再学習用の入力数・座標・元実行条件を復元する。"""
 from __future__ import annotations
 
 import ast

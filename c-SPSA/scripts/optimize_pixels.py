@@ -95,7 +95,7 @@ CCD座標 (row, col): {coordinates}
 
 自動読取される設定
 ------------------
-固定TP評価コマンドはexecution_log.txtから次の値を自動的に読み取ります。
+basic_cspsa.pyはexecution_log.txtから次の値を自動的に読み取ります。
 
 MLP_INPUT_PIXELS = {input_nodes}
 MLP_PIXEL_INDICES = {flat_indices}
@@ -103,38 +103,25 @@ MLP_PIXEL_INDICES = {flat_indices}
 MLP_PIXEL_INDICESはCCD強度画像を1次元化したときのインデックスです。
 index = row * CCD_SIZE + col の関係になっています。
 
-TPを固定せずsimで再学習
------------------------
+simで再学習
+-----------
 MODE・入力数・座標はコマンドと最適化ログから自動設定されます。
+TPとMLPは初期化され、c-SPSAとAdamで再学習されます。
 
-uv run python c-SPSA\\script\\basic_cspsa.py --mode sim --pixel-optimization-results {optimization_argument}
+uv run python c-SPSA\\scripts\\basic_cspsa.py --mode sim --pixel-optimization-results {optimization_argument}
 
-TPを固定せず実機で再学習
-------------------------
+実機で再学習
+------------
 実機PCで次を実行してください。
 
-uv run python c-SPSA\\script\\basic_cspsa.py --mode real --pixel-optimization-results {optimization_argument}
-
-保存済みTPを固定したsim評価
---------------------------
-config.pyのMODE・MLP_INPUT_PIXELS・MLP_PIXEL_INDICESは変更せず、
-リポジトリルートで次を実行してください。
-
-uv run python c-SPSA\\script\\evaluate_fixed_phase.py {optimization_argument}
-
-保存済みTPを固定した実機評価
-----------------------------
-実機PCでconfig.pyのMODE・MLP_INPUT_PIXELS・MLP_PIXEL_INDICESは変更せず、
-リポジトリルートで次を実行してください。
-
-uv run python c-SPSA\\script\\evaluate_real.py {optimization_argument}
+uv run python c-SPSA\\scripts\\basic_cspsa.py --mode real --pixel-optimization-results {optimization_argument}
 
 注意事項
 --------
 ・この座標は「使用した学習結果」に保存されたTPと、現在のTMに対して最適化されています。
 ・basic_cspsa.pyを再実行すると、推奨座標を固定してTPとMLPを最初から再学習します。
   そのため、ここに記録された後処理での最終精度と完全には一致しない場合があります。
-・ランダム座標選択へ戻す場合は MLP_PIXEL_INDICES = None としてください。
+・同じ条件でランダム座標と比較する場合は --random-pixel-coordinates を追加してください。
 ・最終テストデータは座標探索には使わず、全ての決定後の評価だけに使用しています。
 """
     output_path = Path(results_dir) / "recommended_config.txt"
@@ -260,7 +247,7 @@ def main(args, optimization_results_dir):
     run_dir = find_run_dir(args.run_dir)
     print(f"[SETUP] 使用する学習結果: {run_dir}")
     print(f"[SETUP] 最適化結果保存先: {optimization_results_dir}")
-    print("[FLOW] 1/5 固定TPとTMで学習・検証・最終テスト特徴を取得")
+    print("[FLOW] 1/5 学習済みTPとTMから学習・検証・最終テスト特徴を取得")
     checkpoint = torch.load(
         run_dir / "classifier_final.pth", map_location="cpu", weights_only=False
     )

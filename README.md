@@ -1,347 +1,365 @@
 # murakami-research
 
-研究内容ごとにディレクトリを分け、ライブラリはルート直下の共通仮想環境（uv）で一元管理する構成です。
+光学ニューラルネットワークのc-SPSA学習、MLP入力ピクセル最適化、実機評価を行う
+研究用リポジトリです。依存関係はルート直下のuv環境で管理します。
 
-## ディレクトリ構成
+以下のコマンドは、特記がない限りすべてリポジトリルートから実行してください。
 
-```
-.
-├── .venv/              # 共通の仮想環境（Git管理外）
-├── pyproject.toml      # 共通ライブラリの依存関係定義
-├── uv.lock             # 依存関係のロックファイル
-├── c-SPSA/             # 光学的ニューラルネットワークのc-SPSA最適化
-│   ├── script/         # 実行スクリプト
-│   ├── modules_basic/  # 基本版のロジック（Googleスタイルdocstring）
-│   ├── hashiguchi_modules/  # 先輩版のロジック
-│   ├── docs/           # Sphinxドキュメント（docstringから自動生成）
-│   ├── data/           # MNIST・実測透過行列（Git管理外）
-│   ├── results/        # 実験結果（Git管理外）
-│   └── notebooks/      # Jupyter notebook
-└── BP/                 # 別テーマ用
-```
+## セットアップ
 
-## コマンド一覧
-
-特記がない限り、以下のコマンドはすべて**リポジトリルート**から実行します。
-実機固有のMATLABディレクトリを除き、パスはリポジトリルートからの相対パスです。
-
-### セットアップ（クローン後）
-
-#### 1. uv を入れる（未導入の場合）
+uvが未導入の場合：
 
 ```powershell
 winget install --id astral-sh.uv -e
 ```
 
-#### 2. 依存関係を復元する
+依存関係を復元します。
 
-**PCの種類によってコマンドが変わります。**
+| 実行環境 | コマンド |
+|---|---|
+| simのみ | `uv sync` |
+| SLM・カメラ・MATLAB実機 | `uv sync --extra matlab` |
 
-| PC | コマンド | 使えるモード |
-|---|---|---|
-| 実機（SLM・カメラ・MATLABあり） | `uv sync --extra matlab` | 実機 + シミュレーション |
-| その他（ノートPC等） | `uv sync` | シミュレーションのみ |
+MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 
-`pyproject.toml` と `uv.lock` から `.venv` が復元されます。
-
-`matlabengine` は MATLAB 本体のローカルインストールが前提のため、オプション依存に
-しています。MATLAB の無い PC で `--extra matlab` を付けるとインストールに失敗します。
-
-### 実行モードの選択
-
-`c-SPSA/modules_basic/config.py`の`MODE`を既定値として使用します。
-
-```python
-MODE = "sim"    # シミュレーション（PC単体で完結）
-MODE = "real"   # 実機（SLM・カメラ・MATLABが必要）
-```
-
-`basic_cspsa.py`では`--mode sim`または`--mode real`を指定すると、config.pyを
-編集せず、その実行だけモードを上書きできます。
-
-### シミュレーション実行
-
-`MODE = "sim"` にしてから実行します。
-
-通常学習でMLPへ入力するピクセルの合計数は
-`c-SPSA/modules_basic/config.py` の `MLP_INPUT_PIXELS` で指定します。
-
-```python
-MLP_INPUT_PIXELS = 60
-```
-
-```powershell
-uv run python c-SPSA\script\basic_cspsa.py
-```
-
-実行ごとの保存先`c-SPSA/results/<実行名>/`には`execution_log.txt`も作成されます。
-ターミナルへ表示されるセットアップ、学習進捗、評価結果、保存先、警告を記録し、
-途中で失敗した場合は例外トレースと終了コードも残します。
-
-ログ冒頭の`[REPRODUCE]`には、実際の処理と対応するコマンド・主要config・TPの
-扱いをまとめて記録します。例えば通常学習では次の形式になります。
+## 主なディレクトリ
 
 ```text
-[REPRODUCE] 実行コマンド:
-            uv run python c-SPSA\script\basic_cspsa.py
-[REPRODUCE] 対応する主要config:
-            MODE = "sim"
-            MLP_INPUT_PIXELS = 26
-            MLP_PIXEL_INDICES = (442, 483, ...)
-[REPRODUCE] TP: ランダム初期化し、c-SPSAで更新（固定しない）
-[REPRODUCE] MLP: ランダム初期化し、Adamで更新
+.
+├── pyproject.toml          # 依存関係
+├── uv.lock                 # バージョン固定
+├── c-SPSA/
+│   ├── modules_basic/      # 基本版の実装とconfig.py
+│   ├── scripts/            # 現行処理の実行スクリプト
+│   ├── legacy/             # 橋口版の参照実装（現行処理から独立）
+│   ├── docs/               # Sphinxドキュメント
+│   ├── notebooks/          # 分析・検証用Notebook
+│   ├── data/MNIST/         # 自動取得、Git管理外
+│   ├── data/TM/            # 実測TM、Git管理外
+│   └── results/            # 実行結果、Git管理外
+├── BP/
+└── ch5_architecture_search/ # 参照実装、Git管理外
 ```
 
-`evaluate_fixed_phase.py`と`evaluate_real.py`のログでは、それぞれの実行コマンド、
-同じ3設定、固定TPの取得元、MLPを再学習したことが記録されます。
+## config.py
 
-学習後には`class_intensity_distributions.png` / `.html`も保存されます。最終TPへ
-テストMNIST位相を加えて得た正規化後CCD強度をクラス別に平均し、MLP入力として
-選択されたピクセル位置を重ねて表示します。テスト推論時の強度を再利用するため、
-実機でも可視化のための追加撮影は行いません。
+主な実験条件は`c-SPSA/modules_basic/config.py`で設定します。
 
-### 学習後のMLP入力ピクセル数最適化
+| 設定 | 意味 |
+|---|---|
+| `SLM_SIZE`, `CCD_SIZE` | SLM・CCDの一辺の画素数 |
+| `NUM_CLASSES` | 使用するMNISTクラス数（0から順番） |
+| `TRAIN_SIZE_PER_CLASS` | 1エポック・1クラスあたりの訓練枚数 |
+| `TEST_SIZE_PER_CLASS` | 1クラスあたりのテスト枚数 |
+| `BATCH_SIZE`, `EPOCHS` | 通常学習のバッチサイズ・エポック数 |
+| `NUM_CLUSTERS` | c-SPSAでSLMを分割するクラスタ数 |
+| `INITIAL_PHASE_SEED` | 初期TPを再現するシード |
+| `CLUSTER_KMEANS_SEED` | クラスタ分割を再現するシード |
+| `MLP_INPUT_PIXELS` | MLPへ入力するCCDピクセル数 |
+| `MLP_PIXEL_INDICES` | 固定座標。`None`ならランダム |
+| `CLASSIFIER_*` | MLP構造、Dropout、学習率 |
 
-`basic_cspsa.py` が保存した学習済みSLM位相を固定し、MLPへ渡すピクセル数を
-Optuna TPEで探索します。引数を省略すると、必要なチェックポイントが揃った最新の
-sim実行結果を使います。この処理はTMを使うsimモード専用で、realモードでは
-実行できません。
+`basic_cspsa.py`の`--mode`と`--pixel-optimization-results`を使うと、`MODE`、
+入力数、座標、MLP構成をその実行だけ自動設定できます。config.py自体は書き換えません。
+
+## コマンド早見表
+
+`<最適化結果>`は`c-SPSA/results/pixel_optimization_...`ディレクトリです。
+
+| 光学系 | TP | CCD座標 | コマンド |
+|---|---|---|---|
+| sim | 新規学習 | config | `basic_cspsa.py --mode sim` |
+| real | 新規学習 | config | `basic_cspsa.py --mode real` |
+| sim | 新規学習 | 最適化座標 | `basic_cspsa.py --mode sim --pixel-optimization-results <最適化結果>` |
+| real | 新規学習 | 最適化座標 | `basic_cspsa.py --mode real --pixel-optimization-results <最適化結果>` |
+| sim | 新規学習 | 同数のランダム座標 | 上のsimコマンドに`--random-pixel-coordinates`を追加 |
+
+実際には各スクリプト名の前へ次を付けます。
 
 ```powershell
-uv run python c-SPSA\script\optimize_pixels.py
+uv run python c-SPSA\scripts\<スクリプト名と引数>
 ```
 
-任意の実行結果を指定する場合：
+## 通常学習：basic_cspsa.py
+
+simでconfigの座標設定を使う場合：
 
 ```powershell
-uv run python c-SPSA\script\optimize_pixels.py c-SPSA\results\<実行名>
+uv run python c-SPSA\scripts\basic_cspsa.py --mode sim
 ```
 
-富岡博士論文5.2節の要領に合わせ、カメラ全画素からMLPへ接続する入力ノード数
-`N_in` を探索します。探索範囲、試行数、目標精度、マスクの乱数シード、MLP学習条件、
-ペナルティ、使用データ枚数は、すべて `c-SPSA/modules_basic/config.py` の
-`PIXEL_SEARCH_*` で始まる設定値から変更できます。
+- `MLP_PIXEL_INDICES = None`：`MLP_INPUT_PIXELS`個をランダム選択
+- `MLP_PIXEL_INDICES = (...)`：指定座標を使用
+- TPは毎回初期化し、c-SPSAで更新
+- MLPはAdamで同時学習
 
-入力数をTPEで決定した後、その数を固定してCCD座標も探索します。最初に全CCDから
-ランダムマスクを評価し、高精度マスクでの出現頻度と通常学習時の選択座標から候補を
-絞ります。候補内ではBayesianRidge代理モデルが未評価マスクの検証精度と不確実性を
-予測し、UCB獲得関数で次のマスクを逐次提案します。座標探索の試行数などは
-`PIXEL_COORD_*`で設定できます。代理モデルは探索専用で、MNIST分類自体は各マスクに
-対して再学習するMLPが行います。
+結果は`c-SPSA/results/<mode>_Nslm..._<日時>/`へ保存されます。主な出力は
+`execution_log.txt`、`W_phase_final.pth`、`classifier_final.pth`、学習曲線、
+混同行列、選択画素、クラス別CCD平均強度です。
 
-候補数ごとに入力次元が変わるため、保存済みSLM位相は固定したままMLPだけを
-学習し直します。論文5.2節では候補ごとに光学層と電子層をend-to-end再学習しますが、
-この基本版では「学習済みモデルに対する後段最適化」とするため位相を固定しています。
-探索用の学習・検証データはMNIST公式訓練データから重複なく取得します。TPEが
-推奨ピクセル数を決定した後、探索中に一度も参照していないMNIST公式テストデータで
-MLPを最終評価し、複数マスクシードに対するテスト精度の平均と標準偏差を表示します。
-最終テスト枚数は`PIXEL_SEARCH_TEST_SIZE_PER_CLASS`で設定できます。
-最適化は `basic_cspsa.py` から自動実行されず、上記コマンドを明示的に実行した場合だけ
-開始されます。実行フローは次のとおりです。
+`class_intensity_distributions.html`では各画素にカーソルを合わせると、CCD座標と
+正規化後のクラス平均強度を確認できます。PNGは静止画です。
 
-1. 引数で指定したsim結果、または必要ファイルが揃った最新sim結果を選択
-2. 学習済みTPを固定し、TMから学習・検証・最終テスト用CCD強度を取得
-3. TPEで目標精度を満たす最小入力ピクセル数を探索
-4. 高精度ランダムマスクの頻度から候補座標を絞り込み
-5. BayesianRidge代理モデルとUCBで固定数の座標を探索
-6. 探索に使っていないMNIST公式テストデータで最終評価
-7. 推奨値とconfig.pyへの設定方法を保存
+## 学習後のピクセル数・座標最適化：optimize_pixels.py
 
-実行するたびに、次の専用ディレクトリを新規作成します。
+この処理はsim専用です。`config.MODE = "sim"`にして、先に`basic_cspsa.py`で
+`W_phase_final.pth`と`classifier_final.pth`を作成してください。
+
+最新のsim結果を使う場合：
+
+```powershell
+uv run python c-SPSA\scripts\optimize_pixels.py
+```
+
+元のsim結果を明示する場合：
+
+```powershell
+uv run python c-SPSA\scripts\optimize_pixels.py c-SPSA\results\<sim実行名>
+```
+
+### 処理フロー
+
+1. 学習済みTPとTMから学習・検証・最終テスト特徴を取得
+2. Optuna TPEで目標精度を満たす最小入力数`N_in`を探索
+3. `N_in`を固定し、ランダムマスクの精度寄与から候補座標を作成
+4. BayesianRidge代理モデルとUCBで座標マスクを逐次提案
+5. 探索に使っていないMNIST公式テストデータで最終評価
+
+テストデータは最終評価だけに使われ、TPE・座標探索には使われません。候補ごとに
+MLPを学習し直しますが、TPは更新しません。
+
+ここでTPを更新しないのは、全ピクセル候補を同じ光学条件で比較するための
+最適化内部処理です。独立したTP固定評価モードや実行コマンドはありません。
+推奨座標を使う本実験では`basic_cspsa.py`を実行し、TPとMLPを再学習します。
+
+出力先：
 
 ```text
-c-SPSA/results/pixel_optimization_Nslm128_Nccd128_<日時>/
+c-SPSA/results/pixel_optimization_Nslm..._<日時>/
 ├── execution_log.txt
 └── recommended_config.txt
 ```
 
-`execution_log.txt`にはTPE、座標探索、各MLP評価時間、最終精度、警告、例外、
-実行時間と終了コードを含む全ターミナル出力をUTF-8で保存します。
-`recommended_config.txt`には使用した学習結果、推奨ピクセル数・座標、最終精度、
-`config.py`へ設定する値、通常学習コマンドと注意事項を保存します。
+以降の評価・再学習コマンドはこのディレクトリのログから、元TP、入力数、座標、
+MLP構成を自動読取します。座標をconfig.pyへ貼り付ける必要はありません。
 
-通常学習で最適化済み座標を使う場合は、表示された値を設定します。
+## 座標最適化の精度を高める
 
-```python
-MLP_INPUT_PIXELS = 26
-MLP_PIXEL_INDICES = (12, 345, 678, ...)  # 要素数をMLP_INPUT_PIXELSと一致させる
-```
+「精度」には、最高検証精度を上げることと、別データ・別MLP初期値でも再現する
+座標を得ることの2つがあります。後者を優先し、まず検証データと評価回数を増やして
+から探索範囲を広げてください。
 
-ランダム選択へ戻す場合は`MLP_PIXEL_INDICES = None`とします。
+### 各パラメータの効果
 
-既定の座標探索では、頻度事前64マスク、BO初期24マスク、BO逐次提案40マスク、
-最終評価3シードの合計131回MLPを学習します。現在の数探索
-（`PIXEL_SEARCH_TRIALS=200`、3マスク/試行）の600回に対して約21.8%の追加です。
-26入力・CPUでの小規模実測では、特徴取得後の座標探索は約1.5～10分、通常は
-2～5分が目安です。early stoppingまでのepoch数とデバイスで変動し、各マスクと
-座標探索全体の実測時間は`[COORD]`ログに表示されます。短縮する場合は
-`PIXEL_COORD_FREQUENCY_MASKS`、`PIXEL_COORD_BO_INITIAL_MASKS`、
-`PIXEL_COORD_BO_TRIALS`を減らします。
+| 設定 | 精度・探索への効果 | 処理時間への影響 |
+|---|---|---|
+| `PIXEL_SEARCH_TRIALS` | 入力数`N_in`を細かく探索 | `+1`でMLP学習が`MASK_SEEDS`数だけ増える |
+| `PIXEL_SEARCH_MASK_SEEDS` | TPE評価と最終評価のMLP初期値依存を低減 | シードを1個追加すると、TPEで`TRIALS`回＋最終評価1回増える |
+| `PIXEL_SEARCH_TRAIN_SIZE_PER_CLASS` | MLP学習が安定 | 訓練バッチ数がほぼ枚数比例で増える。特徴メモリも増える |
+| `PIXEL_SEARCH_VALIDATION_SIZE_PER_CLASS` | 検証精度の刻みと揺れを小さくする | 各epochの検証時間がほぼ枚数比例で増える |
+| `PIXEL_SEARCH_TEST_SIZE_PER_CLASS` | 最終精度の信頼性を上げる | 探索時間は変わらず、特徴取得と最終評価だけ増える |
+| `PIXEL_SEARCH_EPOCHS` | MLPの学習不足を防ぐ | early stopping前なら増えない。上限まで学習する場合はepoch比例 |
+| `PIXEL_SEARCH_EARLY_STOPPING_PATIENCE` | 一時的な停滞で終了するのを防ぐ | 値を増やした分だけ候補ごとのepochが延びる可能性 |
+| `PIXEL_SEARCH_BATCH_SIZE` | 勾配推定の安定性と速度のバランスを変更 | 大きいほど更新回数は減るが、メモリ使用量が増える |
+| `PIXEL_COORD_FREQUENCY_MASKS` | 座標の出現頻度・精度寄与が安定 | `+1`でMLP学習が1回増える。座標品質向上で最優先 |
+| `PIXEL_COORD_CANDIDATE_POOL_SIZE` | 良い座標を候補から落としにくい | MLP学習回数は不変。代理モデルの次元・メモリ・予測時間が増える |
+| `PIXEL_COORD_BO_INITIAL_MASKS` | 代理モデルの初期データが安定 | `+1`でMLP学習が1回増える |
+| `PIXEL_COORD_BO_TRIALS` | BOがより多くのマスクを実測評価 | `+1`でMLP学習が1回増える。座標品質向上で最優先 |
+| `PIXEL_COORD_PROPOSAL_POOL_SIZE` | 各BO反復で比較する未評価候補が増える | MLP学習回数は不変。候補生成・代理予測時間がほぼ候補数比例 |
+| `PIXEL_COORD_UCB_BETA` | 大きいほど未知座標、小さいほど既知の高精度領域を重視 | 評価回数は不変で、時間への影響はほぼない |
+| `PIXEL_COORD_ELITE_FRACTION` | 頻度事前に使う上位マスクの範囲を変更 | 評価回数は不変で、時間への影響はほぼない |
+| `PIXEL_COORD_PRIOR_MIX` | 大きいほど頻度事前、小さいほど一様探索を重視 | 評価回数は不変で、時間への影響はほぼない |
+| `PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT` | 元の学習座標をどれだけ優先するか変更 | 評価回数は不変で、時間への影響はほぼない |
+| `PIXEL_COORD_RANDOM_SEED`, `...MODEL_SEED` | 結果の再現・別シードでの安定性確認 | 1実行の時間は不変。複数回実行すれば実行回数に比例 |
 
-### 保存済みTP・最適化済み座標のsim固定評価
+### 処理時間の見積もり
 
-通常の`basic_cspsa.py`は毎回TPをランダム初期化してc-SPSA学習します。保存済み
-TPと最適化済みCCD座標を固定したまま動作確認する場合は、別スクリプトを使います。
-この処理ではTPを更新せず、指定TMから取得した強度でMLPだけを再学習します。
-
-ピクセル最適化結果ディレクトリを引数に渡します。その中の`execution_log.txt`から
-元のsim実行結果、`MLP_INPUT_PIXELS`、`MLP_PIXEL_INDICES`を自動的に読み取ります。
-`MODE`も`"sim"`へ自動設定されるため、これらをconfig.pyへ手入力する必要はありません。
-
-```powershell
-uv run python c-SPSA\script\evaluate_fixed_phase.py c-SPSA\results\<pixel_optimization実行名>
-```
-
-現在の例では次のコマンドです。
-
-```powershell
-uv run python c-SPSA\script\evaluate_fixed_phase.py c-SPSA\results\pixel_optimization_Nslm128_Nccd128_20260829_163526_025116
-```
-
-学習・検証・テスト画像数、特徴取得バッチサイズ、MLP最大epoch、early stopping、
-MLPバッチサイズ、乱数シードには、実機固定評価と共通の`REAL_EVAL_*`設定を使います。
-出力は次の専用ディレクトリに保存されます。
+MLPを学習する回数は、概ね次の式で決まります。キャッシュにより同じマスクが出た場合は
+少し減ることがあります。
 
 ```text
-c-SPSA/results/sim_fixed_phase_evaluation_Nslm128_Nccd128_<日時>/
-├── execution_log.txt
-├── evaluation_summary.txt
-├── W_phase_fixed.pth
-├── classifier_sim_final.pth
-├── selected_pixels.png / .html
-├── class_intensity_distributions.png / .html
-└── confusion_matrix.png / .html
+入力数TPE      = PIXEL_SEARCH_TRIALS × len(PIXEL_SEARCH_MASK_SEEDS)
+座標探索       = FREQUENCY_MASKS + BO_INITIAL_MASKS + BO_TRIALS
+最終テスト評価 = len(PIXEL_SEARCH_MASK_SEEDS)
+合計           = 上記3項の和
 ```
 
-### 最適化ログの自動読取とTP更新モードの対応
+現在の既定値では、`200×3 + 64+24+40 + 3 = 731回`です。実測ログ
+`pixel_optimization_Nslm128_Nccd128_20260829_163526_025116`では、座標探索128回が
+259.8秒、全工程が1360.9秒でした。座標候補1回あたりは平均約2.0秒ですが、実際には
+early stoppingまでのepoch数、CPU/GPU、訓練枚数で変わります。
 
-`pixel_optimization_.../execution_log.txt`から入力ピクセル数・座標・最適化元を
-自動識別できます。以下の4コマンドでは`MODE`、`MLP_INPUT_PIXELS`、
-`MLP_PIXEL_INDICES`の手入力は不要です。
+変更後の概算は、同じPC・データ数なら次で求められます。
 
-| 光学系 | TP | コマンド |
-|---|---|---|
-| sim | 新規初期化して更新 | `basic_cspsa.py --mode sim --pixel-optimization-results <最適化結果>` |
-| real | 新規初期化して更新 | `basic_cspsa.py --mode real --pixel-optimization-results <最適化結果>` |
-| sim | 保存済みTPを固定 | `evaluate_fixed_phase.py <最適化結果>` |
-| real | 保存済みTPを固定 | `evaluate_real.py <最適化結果>` |
+```text
+座標探索時間 ≈ 過去ログの1マスク平均時間
+             × (FREQUENCY_MASKS + BO_INITIAL_MASKS + BO_TRIALS)
+```
 
-現在の最適化結果を使い、simでTPを固定せず再学習する例：
+訓練枚数を2倍にすると1候補の時間も概ね増えますが、early stoppingのepoch数が変わる
+ため厳密な比例にはなりません。まず少数試行を実行し、ログの各`[COORD] ... time=`から
+自分のPCでの平均時間を測ってから大規模設定へ移行してください。
+
+### 推奨：標準設定
+
+現在値より探索を広げつつ、計算量を抑える設定です。
+
+```python
+PIXEL_SEARCH_TRAIN_SIZE_PER_CLASS = 500
+PIXEL_SEARCH_VALIDATION_SIZE_PER_CLASS = 200
+PIXEL_SEARCH_TEST_SIZE_PER_CLASS = 200
+PIXEL_SEARCH_EPOCHS = 150
+PIXEL_SEARCH_EARLY_STOPPING_PATIENCE = 15
+PIXEL_SEARCH_MASK_SEEDS = (100, 200, 300)
+
+PIXEL_COORD_FREQUENCY_MASKS = 128
+PIXEL_COORD_CANDIDATE_POOL_SIZE = 1024
+PIXEL_COORD_BO_INITIAL_MASKS = 48
+PIXEL_COORD_BO_TRIALS = 100
+PIXEL_COORD_ELITE_FRACTION = 0.20
+PIXEL_COORD_UCB_BETA = 1.5
+PIXEL_COORD_PROPOSAL_POOL_SIZE = 1024
+PIXEL_COORD_PRIOR_MIX = 0.6
+PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT = 1.5
+```
+
+座標探索のMLP評価は、現在の`64 + 24 + 40 = 128回`から
+`128 + 48 + 100 = 276回`へ増え、同じ1候補時間なら座標探索は約2.16倍です。
+上記実測の約2.0秒/候補をそのまま使うと約9.3分ですが、この設定では訓練枚数と
+epoch上限も増やすため、実時間はそれより長くなります。全MLP学習回数は
+`600 + 276 + 3 = 879回`で、既定731回の約1.20倍です。
+
+### 推奨：精度優先設定
+
+実行時間より探索の網羅性と安定性を優先する設定です。
+
+```python
+PIXEL_SEARCH_TRAIN_SIZE_PER_CLASS = 1000
+PIXEL_SEARCH_VALIDATION_SIZE_PER_CLASS = 300
+PIXEL_SEARCH_TEST_SIZE_PER_CLASS = 300
+PIXEL_SEARCH_EPOCHS = 200
+PIXEL_SEARCH_EARLY_STOPPING_PATIENCE = 20
+PIXEL_SEARCH_MASK_SEEDS = (100, 200, 300, 400, 500)
+
+PIXEL_COORD_FREQUENCY_MASKS = 512
+PIXEL_COORD_CANDIDATE_POOL_SIZE = 2048
+PIXEL_COORD_BO_INITIAL_MASKS = 128
+PIXEL_COORD_BO_TRIALS = 320
+PIXEL_COORD_ELITE_FRACTION = 0.15
+PIXEL_COORD_UCB_BETA = 2.0
+PIXEL_COORD_PROPOSAL_POOL_SIZE = 4096
+PIXEL_COORD_PRIOR_MIX = 0.6
+PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT = 1.0
+```
+
+座標探索だけで`512 + 128 + 320 = 960回`MLPを学習します。さらに入力数探索は
+`PIXEL_SEARCH_TRIALS × len(PIXEL_SEARCH_MASK_SEEDS)`回なので、現在の200試行なら
+最大1,000回です。全MLP学習回数は`1000 + 960 + 5 = 1965回`で、既定の約2.69倍です。
+同じ約2.0秒/候補でも座標探索だけで約32分ですが、訓練枚数は既定の約3.3倍、
+epoch上限も2倍なので、実際の全工程は数時間規模になる可能性があります。
+
+### 調整の順序
+
+1. `VALIDATION_SIZE_PER_CLASS`を200～300へ増やし、検証精度の揺れを減らす
+2. `FREQUENCY_MASKS`と`BO_TRIALS`を増やす
+3. `PROPOSAL_POOL_SIZE`を増やす（MLP評価回数を増やさず改善しやすい）
+4. 評価数と一緒に`CANDIDATE_POOL_SIZE`を広げる
+5. 探索が局所化するなら`UCB_BETA`を上げ、頻度事前が強すぎるなら`PRIOR_MIX`を下げる
+
+単一の探索結果だけで決めず、`PIXEL_COORD_RANDOM_SEED`と
+`PIXEL_COORD_MODEL_SEED`を変えて複数回実行し、推奨座標の重なりと未使用テスト精度を
+比較してください。現在の実装は各候補マスクを1つのMLPシードで評価するため、探索中の
+最高検証精度には選択バイアスが含まれます。最終テスト精度を見て探索条件を選び直すと、
+テストデータも事実上探索へ使うことになるため避けてください。
+
+## 最適化座標とランダム座標の公平な比較
+
+次の2コマンドは、同じ最適化ログから入力数とMLP構成を読み、同じ初期TP・同じ
+クラスタ分割を使います。違いはCCD座標だけです。
+
+最適化座標：
 
 ```powershell
-uv run python c-SPSA\script\basic_cspsa.py --mode sim --pixel-optimization-results c-SPSA\results\pixel_optimization_Nslm128_Nccd128_20260829_163526_025116
+uv run python c-SPSA\scripts\basic_cspsa.py --mode sim --pixel-optimization-results c-SPSA\results\<pixel_optimization実行名>
 ```
 
-実機でTPを固定せず再学習する場合は、上記の`--mode sim`を`--mode real`へ
-変更します。どのコマンドでも、実際に自動設定された値とTPの扱いが
-`execution_log.txt`冒頭の`[REPRODUCE]`へ記録されます。
-
-### 実機実行
-
-実機PCでは、まずMATLABを含む依存関係を導入します。
+ランダム座標：
 
 ```powershell
-uv sync --extra matlab
+uv run python c-SPSA\scripts\basic_cspsa.py --mode sim --pixel-optimization-results c-SPSA\results\<pixel_optimization実行名> --random-pixel-coordinates
 ```
 
-MATLABの `.m` ファイル群の場所が既定
-（`C:\Users\takab\Desktop\vscode_matlab`）と異なる場合は、実機固有の絶対パスを
-環境変数で指定します。
+`INITIAL_PHASE_SEED`、`CLUSTER_KMEANS_SEED`、`NUM_CLUSTERS`を両実行で変えないで
+ください。ログの`クラスタ分割ID`が同じなら画素所属まで一致しています。
+`PIXEL_SELECTION_SEED = None`ではランダム座標だけが実行ごとに変わります。
+
+## 実機実行
+
+MATLAB Engineを確認します。
+
+```powershell
+uv run python -c "import matlab.engine; print('MATLAB Engine OK')"
+```
+
+`matlab_init.m`と`slm_camera_sync_realimag_phase4.m`があるフォルダを指定します。
 
 ```powershell
 $env:CSPSA_MATLAB_DIR = "D:\path\to\vscode_matlab"
 ```
 
-恒久的に設定するには、Windowsのシステム環境変数に登録してください。
+`slm_camera_sync_realimag_phase4.m`内の`save_dir`も同じ場所にしてください。異なると
+Pythonが`intensity.npy`を見つけられずタイムアウトします。SLM番号、露光、ゲイン、
+カメラROIはMATLAB側で設定します。CCD出力は`CCD_SIZE × CCD_SIZE`である必要があります。
 
-`MODE = "real"` にしてから実行します。
+最初は`TRAIN_SIZE_PER_CLASS`、`TEST_SIZE_PER_CLASS`、`EPOCHS`を小さくして撮影経路を
+確認してから本実験を行ってください。実機の詳細手順はコード内のconfig.pyと
+`modules_basic/optics.py`のdocstringにも記載しています。
 
-```powershell
-uv run python c-SPSA\script\basic_cspsa.py
-```
+## ログと再現性
 
-### 最適化済み座標と保存済みTPの実機評価
+各resultsディレクトリの`execution_log.txt`には次を保存します。
 
-座標最適化に使用したsim実行結果のTPを固定して実機SLMへ表示し、最適化済み
-CCD座標の実機強度でMLPだけを再学習・評価します。`basic_cspsa.py`とは独立した
-処理であり、TPへのc-SPSA更新は行いません。
+- 実行コマンドと自動設定された主要config
+- TPの初期化シードとc-SPSA更新条件
+- ピクセル座標の読取元
+- 初期TPシードとクラスタ分割ID
+- 学習・評価結果、例外、実行時間、終了コード
 
-MLP学習用・検証用・最終テスト用の画像数、撮影バッチサイズ、MLP最大epoch、
-early stopping、MLPバッチサイズ、乱数シードは同ファイルの`REAL_EVAL_*`で
-設定できます。学習用と検証用には互いに重複しないMNIST公式訓練画像を使い、
-全てのモデル選択後にMNIST公式テスト画像で最終評価します。
+`recommended_config.txt`には最適化結果と、その結果を使ってsim・realで再学習する
+2種類のコマンドを保存します。
 
-ピクセル最適化結果ディレクトリを引数に渡します。`execution_log.txt`から元TP、
-入力数、座標を自動的に読み取り、`MODE`も`"real"`へ自動設定します。
+## 位相確認とSphinx
 
-```powershell
-uv run python c-SPSA\script\evaluate_real.py c-SPSA\results\<pixel_optimization実行名>
-```
-
-実行するたびに、次の専用ディレクトリを新規作成します。
-
-```text
-c-SPSA/results/real_evaluation_Nslm128_Nccd128_<日時>/
-├── execution_log.txt
-├── evaluation_summary.txt
-├── W_phase_fixed.pth
-├── classifier_real_final.pth
-├── selected_pixels.png / .html
-├── class_intensity_distributions.png / .html
-└── confusion_matrix.png / .html
-```
-
-`execution_log.txt`には実機撮影、MLP学習、評価、例外、実行時間を記録します。
-`evaluation_summary.txt`にはTP取得元、固定座標、データ数、検証精度、最終テスト
-精度を記録します。TM測定時と実機評価時でCCDのROI・向き・flatten順序、散乱媒質、
-光学配置が一致していることを事前に確認してください。
-
-### 保存済み位相パターンの確認
-
-最新の `W_phase_final.pth` を自動的に探して表示・可視化します。
+最新の保存位相を確認：
 
 ```powershell
-uv run python c-SPSA\script\inspect_phase.py
+uv run python c-SPSA\scripts\inspect_phase.py
 ```
 
-任意の結果を指定する場合：
+指定ファイルを確認：
 
 ```powershell
-uv run python c-SPSA\script\inspect_phase.py c-SPSA\results\<実行名>\W_phase_final.pth
+uv run python c-SPSA\scripts\inspect_phase.py c-SPSA\results\<実行名>\W_phase_final.pth
 ```
 
-### Sphinxドキュメントの生成
-
-コード中のdocstringからSphinxでHTMLを生成します。
+ドキュメント生成：
 
 ```powershell
 uv run sphinx-build -b html c-SPSA\docs c-SPSA\docs\_build\html
 ```
 
-生成したドキュメントを既定のブラウザで開く場合：
+生成先は`c-SPSA/docs/_build/html/index.html`です。
 
-```powershell
-start c-SPSA\docs\_build\html\index.html
-```
+## Git管理外のデータ
 
-生成先は `c-SPSA/docs/_build/html/index.html` です。
-仕様を更新するときは、コード側のdocstringを編集してください。
-
-## Git管理外のファイル
-
-以下はサイズや再生成可能性の理由でリポジトリに含めていません。
-
-| 対象 | 理由 | 復元方法 |
+| 対象 | 理由 | 復元・対応 |
 |---|---|---|
 | `.venv/` | 環境依存・大容量 | `uv sync` |
-| `*/data/MNIST/` | 実行時に自動ダウンロード | 自動 |
-| `*/data/TM/` | **1ファイル1GB**（GitHubは100MB上限） | **要バックアップ** |
-| `*/results/*/` | 実行のたびに増える生成物 | 再実行 |
-| `*.pth` | 学習済み位相パターン | 再実行 |
-| `docs/_build/` | docstringから再生成可能 | `sphinx-build` |
+| `*/data/MNIST/` | 再取得可能 | 実行時に自動取得 |
+| `c-SPSA/data/TM/` | 約2GB、GitHub上限超過 | 外部ストレージへ要バックアップ |
+| `*/results/*/` | 実行生成物 | 必要な結果は別途保存 |
+| `*.pth` | 学習済みモデル | 必要なモデルは別途保存 |
+| `docs/_build/` | 再生成可能 | Sphinxで再生成 |
 
-> **重要**: `c-SPSA/data/TM/` の実測透過行列（`real_TM_*.npy` /
-> `imag_TM_*.npy`、計約2GB）は実験で測定した貴重なデータですが、
-> サイズ制限のためGitでは管理できません。
-> 外部ストレージ等に別途バックアップしてください。
-> これらが無い場合、シミュレーションモードはランダムな透過行列で動作します。
+実測TMの`real_TM_*.npy`と`imag_TM_*.npy`は再生成コストが高いため、Gitとは別に
+必ずバックアップしてください。TMがないsim実行ではランダムTMが生成されます。

@@ -65,6 +65,14 @@ def parse_args():
             "MLP入力数と座標を自動読取"
         ),
     )
+    parser.add_argument(
+        "--random-pixel-coordinates",
+        action="store_true",
+        help=(
+            "最適化ログから入力数とMLP構成だけを読み、座標はランダム選択。"
+            "最適化座標との同一クラスタ比較用"
+        ),
+    )
     return parser.parse_args()
 
 
@@ -78,7 +86,9 @@ def configure_runtime(args):
             args.pixel_optimization_results
         )
         config.MLP_INPUT_PIXELS = recommendation.input_pixels
-        config.MLP_PIXEL_INDICES = recommendation.pixel_indices
+        config.MLP_PIXEL_INDICES = (
+            None if args.random_pixel_coordinates else recommendation.pixel_indices
+        )
         source_checkpoint = torch.load(
             recommendation.source_run / "classifier_final.pth",
             map_location="cpu",
@@ -96,6 +106,8 @@ def configure_runtime(args):
                 )
         config.CLASSIFIER_HIDDEN_DIMS = tuple(source_checkpoint["hidden_dims"])
         config.CLASSIFIER_DROPOUT = float(source_checkpoint["dropout"])
+    elif args.random_pixel_coordinates:
+        config.MLP_PIXEL_INDICES = None
 
     # MODEはconfig import後に上書きされるため、通常学習の保存先も再計算する。
     config.RUN_NAME = (
@@ -104,7 +116,7 @@ def configure_runtime(args):
     )
     config.RESULTS_DIR = config.RESULTS_ROOT / config.RUN_NAME
 
-    parts = [r"uv run python c-SPSA\script\basic_cspsa.py"]
+    parts = [r"uv run python c-SPSA\scripts\basic_cspsa.py"]
     if args.mode is not None:
         parts.extend(["--mode", args.mode])
     if recommendation is not None:
@@ -113,15 +125,23 @@ def configure_runtime(args):
         except ValueError:
             argument = recommendation.results_dir
         parts.extend(["--pixel-optimization-results", str(argument)])
+    if args.random_pixel_coordinates:
+        parts.append("--random-pixel-coordinates")
     return " ".join(parts), recommendation
 
 
 def main(reproduction_command=None, recommendation=None):
     if reproduction_command is None:
-        reproduction_command = r"uv run python c-SPSA\script\basic_cspsa.py"
+        reproduction_command = r"uv run python c-SPSA\scripts\basic_cspsa.py"
     reproduction_notes = []
     if recommendation is not None:
         reproduction_notes.append(f"config自動読取元: {recommendation.log_path}")
+        if config.MLP_PIXEL_INDICES is None:
+            reproduction_notes.append(
+                "CCD座標: 最適化ログと同じ入力数でランダム選択"
+            )
+        else:
+            reproduction_notes.append("CCD座標: 最適化ログの推奨座標を使用")
     else:
         reproduction_notes.append("config読取: config.py")
     reproduction_notes.extend([
@@ -132,8 +152,12 @@ def main(reproduction_command=None, recommendation=None):
         reproduction_command,
         {
             "MODE": config.MODE,
+            "NUM_CLUSTERS": config.NUM_CLUSTERS,
+            "INITIAL_PHASE_SEED": config.INITIAL_PHASE_SEED,
+            "CLUSTER_KMEANS_SEED": config.CLUSTER_KMEANS_SEED,
             "MLP_INPUT_PIXELS": config.MLP_INPUT_PIXELS,
             "MLP_PIXEL_INDICES": config.MLP_PIXEL_INDICES,
+            "PIXEL_SELECTION_SEED": config.PIXEL_SELECTION_SEED,
         },
         notes=reproduction_notes,
     )
@@ -201,6 +225,9 @@ def main(reproduction_command=None, recommendation=None):
             "dropout": trainer.classifier.dropout,
             "num_classes": config.NUM_CLASSES,
             "class_pixels": [pixels.detach().cpu() for pixels in trainer.class_pixels],
+            "initial_phase_seed": config.INITIAL_PHASE_SEED,
+            "cluster_kmeans_seed": config.CLUSTER_KMEANS_SEED,
+            "cluster_partition_id": trainer.cluster_partition_id,
             "mode": config.MODE,
             "slm_size": config.SLM_SIZE,
             "ccd_size": config.CCD_SIZE,
@@ -220,7 +247,11 @@ def main(reproduction_command=None, recommendation=None):
 def run_with_log(args=None):
     """通常実行の端末出力をresults内のテキストログへ同時保存する。"""
     if args is None:
-        args = argparse.Namespace(mode=None, pixel_optimization_results=None)
+        args = argparse.Namespace(
+            mode=None,
+            pixel_optimization_results=None,
+            random_pixel_coordinates=False,
+        )
     reproduction_command, recommendation = configure_runtime(args)
     log_path = config.RESULTS_DIR / "execution_log.txt"
     exit_code = 0

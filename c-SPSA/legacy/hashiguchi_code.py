@@ -30,7 +30,7 @@ TASK 選択:
 
 ------------------------------------------------------------------
 [モジュール化] ハイパーパラメータ・光学系・クラスタリング・ピクセル選択・
-学習ループ・可視化は script/ と同階層の hashiguchi_modules/ 以下に分割されている。
+学習ループ・可視化は同じ legacy/ 内の hashiguchi_modules/ 以下に分割されている。
 このファイルは実験全体の流れ（データ準備 → 学習 → 推論 → 結果保存）を
 組み立てるオーケストレーション用スクリプト。
 ------------------------------------------------------------------
@@ -39,7 +39,7 @@ import gc
 import sys
 from pathlib import Path
 
-sys.path.append(str(Path(__file__).resolve().parent.parent))
+sys.path.append(str(Path(__file__).resolve().parent))
 
 import numpy as np
 import torch
