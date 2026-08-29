@@ -6,6 +6,7 @@ import sys
 import threading
 from contextlib import contextmanager
 from pathlib import Path
+from pprint import pformat
 
 
 class _TeeStream:
@@ -69,3 +70,31 @@ def tee_console_output(log_path):
             sys.stderr.flush()
             sys.stdout = original_stdout
             sys.stderr = original_stderr
+
+
+def print_reproduction_block(command, config_values, notes=None):
+    """実行コマンドと対応する主要config値をコピー可能な形で表示する。
+
+    ``tee_console_output``の内側で呼ぶと、ターミナル表示と同じ内容が
+    ``execution_log.txt``にも残る。長い座標タプルは複数行へ整形する。
+
+    Args:
+        command (str): リポジトリルートから実行する再現用コマンド。
+        config_values (dict): 設定名から実行時の値への対応。
+        notes (list[str], optional): TPの扱いなど、config以外の再現条件。
+    """
+    print("[REPRODUCE] 実行コマンド:")
+    print(f"            {command}")
+    print("[REPRODUCE] 対応する主要config:")
+    for name, value in config_values.items():
+        if isinstance(value, str):
+            rendered = f'"{value}"'
+        else:
+            rendered = pformat(value, width=96, compact=True, sort_dicts=False)
+        lines = rendered.splitlines() or [rendered]
+        print(f"            {name} = {lines[0]}")
+        continuation_indent = " " * (12 + len(name) + 3)
+        for line in lines[1:]:
+            print(f"{continuation_indent}{line}")
+    for note in notes or []:
+        print(f"[REPRODUCE] {note}")

@@ -170,6 +170,7 @@ def train_candidate(
     early_stopping_patience,
     batch_size,
     seed,
+    verbose=False,
 ):
     """1つのピクセル部分集合に対してMLPを学習・検証する。
 
@@ -202,18 +203,29 @@ def train_candidate(
     best_accuracy = -1.0
     best_state_dict = None
     stale_epochs = 0
-    for _ in range(epochs):
+    for epoch in range(1, epochs + 1):
         model.train()
+        loss_sum = 0.0
+        sample_count = 0
         for batch_features, batch_labels in loader:
             batch_features = batch_features.to(config.DEVICE)
             batch_labels = batch_labels.to(config.DEVICE)
             optimizer.zero_grad()
-            criterion(model(batch_features), batch_labels).backward()
+            loss = criterion(model(batch_features), batch_labels)
+            loss.backward()
             optimizer.step()
+            loss_sum += loss.item() * len(batch_labels)
+            sample_count += len(batch_labels)
 
         accuracy = evaluate_candidate(
             model, validation_features, validation_labels, batch_size=batch_size
         )
+        if verbose:
+            mean_loss = loss_sum / max(sample_count, 1)
+            print(
+                f"[TRAIN] MLP Epoch {epoch}: loss={mean_loss:.4f}  "
+                f"val={accuracy * 100:.2f}%"
+            )
         if accuracy > best_accuracy:
             best_accuracy = accuracy
             best_state_dict = {
@@ -224,6 +236,11 @@ def train_candidate(
         else:
             stale_epochs += 1
             if stale_epochs >= early_stopping_patience:
+                if verbose:
+                    print(
+                        f"[TRAIN] early stopping: {early_stopping_patience} epoch "
+                        "連続で検証精度が改善しませんでした"
+                    )
                 break
 
     return best_accuracy, best_state_dict

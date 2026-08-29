@@ -11,6 +11,7 @@ MODE で切り替える。ハイパーパラメータもすべて config.py に�
     4. テストデータで精度を評価する
     5. 学習曲線、学習済み位相、MLPチェックポイントを results/ に保存する
 """
+import argparse
 import sys
 import traceback
 from datetime import datetime
@@ -23,8 +24,9 @@ import torch
 
 from modules_basic import config, inspection, visualize
 from modules_basic.datasets import indices_by_class, load_mnist, make_subset
-from modules_basic.execution_log import tee_console_output
+from modules_basic.execution_log import print_reproduction_block, tee_console_output
 from modules_basic.optics import OpticalSystem
+from modules_basic.optimization_result import load_pixel_optimization_result
 from modules_basic.trainer import Trainer
 
 
@@ -47,7 +49,94 @@ def print_class_report(matrix):
         print(f"       クラス {c}: テスト {total}枚中 {correct}枚正解 ({rate:.1f}%)")
 
 
-def main():
+def parse_args():
+    """実行モードと任意のピクセル最適化結果を受け取る。"""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--mode",
+        choices=("sim", "real"),
+        help="光学系モード。省略時はconfig.MODEを使用",
+    )
+    parser.add_argument(
+        "--pixel-optimization-results",
+        type=Path,
+        help=(
+            "pixel_optimization_...結果ディレクトリ。指定時はexecution_log.txtから"
+            "MLP入力数と座標を自動読取"
+        ),
+    )
+    return parser.parse_args()
+
+
+def configure_runtime(args):
+    """CLI指定をconfigへ一時反映し、再現コマンドと読取結果を返す。"""
+    if args.mode is not None:
+        config.MODE = args.mode
+    recommendation = None
+    if args.pixel_optimization_results is not None:
+        recommendation = load_pixel_optimization_result(
+            args.pixel_optimization_results
+        )
+        config.MLP_INPUT_PIXELS = recommendation.input_pixels
+        config.MLP_PIXEL_INDICES = recommendation.pixel_indices
+        source_checkpoint = torch.load(
+            recommendation.source_run / "classifier_final.pth",
+            map_location="cpu",
+            weights_only=False,
+        )
+        expected = {
+            "num_classes": config.NUM_CLASSES,
+            "slm_size": config.SLM_SIZE,
+            "ccd_size": config.CCD_SIZE,
+        }
+        for key, value in expected.items():
+            if source_checkpoint.get(key) != value:
+                raise ValueError(
+                    f"最適化元の{key}={source_checkpoint.get(key)}と現在値={value}が一致しません"
+                )
+        config.CLASSIFIER_HIDDEN_DIMS = tuple(source_checkpoint["hidden_dims"])
+        config.CLASSIFIER_DROPOUT = float(source_checkpoint["dropout"])
+
+    # MODEはconfig import後に上書きされるため、通常学習の保存先も再計算する。
+    config.RUN_NAME = (
+        f"{config.MODE}_Nslm{config.SLM_SIZE}_Nccd{config.CCD_SIZE}_"
+        f"{config.RUN_TIMESTAMP}"
+    )
+    config.RESULTS_DIR = config.RESULTS_ROOT / config.RUN_NAME
+
+    parts = [r"uv run python c-SPSA\script\basic_cspsa.py"]
+    if args.mode is not None:
+        parts.extend(["--mode", args.mode])
+    if recommendation is not None:
+        try:
+            argument = recommendation.results_dir.relative_to(config.PROJECT_DIR.parent)
+        except ValueError:
+            argument = recommendation.results_dir
+        parts.extend(["--pixel-optimization-results", str(argument)])
+    return " ".join(parts), recommendation
+
+
+def main(reproduction_command=None, recommendation=None):
+    if reproduction_command is None:
+        reproduction_command = r"uv run python c-SPSA\script\basic_cspsa.py"
+    reproduction_notes = []
+    if recommendation is not None:
+        reproduction_notes.append(f"config自動読取元: {recommendation.log_path}")
+    else:
+        reproduction_notes.append("config読取: config.py")
+    reproduction_notes.extend([
+        "TP: ランダム初期化し、c-SPSAで更新（固定しない）",
+        "MLP: ランダム初期化し、Adamで更新",
+    ])
+    print_reproduction_block(
+        reproduction_command,
+        {
+            "MODE": config.MODE,
+            "MLP_INPUT_PIXELS": config.MLP_INPUT_PIXELS,
+            "MLP_PIXEL_INDICES": config.MLP_PIXEL_INDICES,
+        },
+        notes=reproduction_notes,
+    )
     print(f"[SETUP] モード: {config.MODE} / デバイス: {config.DEVICE}")
     print(f"[SETUP] SLM={config.SLM_SIZE}px  CCD={config.CCD_SIZE}px  "
           f"クラス数={config.NUM_CLASSES}  クラスタ数={config.NUM_CLUSTERS}  "
@@ -128,8 +217,11 @@ def main():
     print("\n[DONE] 完了")
 
 
-def run_with_log():
+def run_with_log(args=None):
     """通常実行の端末出力をresults内のテキストログへ同時保存する。"""
+    if args is None:
+        args = argparse.Namespace(mode=None, pixel_optimization_results=None)
+    reproduction_command, recommendation = configure_runtime(args)
     log_path = config.RESULTS_DIR / "execution_log.txt"
     exit_code = 0
     with tee_console_output(log_path) as resolved_log_path:
@@ -137,7 +229,7 @@ def run_with_log():
         print(f"[LOG] 実行ログ: {resolved_log_path}")
         print(f"[LOG] 開始時刻: {started_at.isoformat(timespec='seconds')}")
         try:
-            main()
+            main(reproduction_command, recommendation)
         except KeyboardInterrupt:
             exit_code = 130
             print("\n[ERROR] ユーザー操作により実行が中断されました", file=sys.stderr)
@@ -155,4 +247,4 @@ def run_with_log():
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_with_log())
+    raise SystemExit(run_with_log(parse_args()))

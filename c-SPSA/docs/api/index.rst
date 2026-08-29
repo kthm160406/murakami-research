@@ -15,6 +15,9 @@ API リファレンス
    classifier
    pixel_selection
    pixel_optimization
+   coordinate_optimization
+   optimization_result
+   real_evaluation
    trainer
    visualize
    inspection

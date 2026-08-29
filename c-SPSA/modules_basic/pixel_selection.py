@@ -60,8 +60,26 @@ def select_random_pixels(seed=None):
     class_counts = _class_pixel_counts(n_inputs)
     n_total_pixels = config.CCD_SIZE * config.CCD_SIZE
 
-    rng = np.random.default_rng(seed)
-    chosen = rng.choice(n_total_pixels, size=n_inputs, replace=False)
+    fixed_indices = getattr(config, "MLP_PIXEL_INDICES", None)
+    if fixed_indices is None:
+        rng = np.random.default_rng(seed)
+        chosen = rng.choice(n_total_pixels, size=n_inputs, replace=False)
+        selection_label = "ランダムに選択"
+    else:
+        chosen = np.asarray(fixed_indices, dtype=np.int64)
+        n_fixed = chosen.size if chosen.ndim == 1 else 0
+        if chosen.ndim != 1 or n_fixed != n_inputs:
+            raise ValueError(
+                "MLP_PIXEL_INDICESの要素数をMLP_INPUT_PIXELSと一致させてください: "
+                f"indices={n_fixed}, inputs={n_inputs}"
+            )
+        if len(np.unique(chosen)) != len(chosen):
+            raise ValueError("MLP_PIXEL_INDICESに重複したCCDピクセルがあります")
+        if chosen.min() < 0 or chosen.max() >= n_total_pixels:
+            raise ValueError(
+                f"MLP_PIXEL_INDICESは0～{n_total_pixels - 1}の範囲にしてください"
+            )
+        selection_label = "固定座標を使用"
 
     class_pixels = []
     offset = 0
@@ -72,7 +90,7 @@ def select_random_pixels(seed=None):
                                           device=config.DEVICE))
         offset += count
 
-    print(f"[PIXEL] CCD全{n_total_pixels}画素から{n_inputs}画素をランダムに選択")
+    print(f"[PIXEL] CCD全{n_total_pixels}画素から{n_inputs}画素: {selection_label}")
     return class_pixels, n_inputs
 
 
