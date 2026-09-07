@@ -165,6 +165,16 @@ SPSA_C0 = 0.15
 #: ``1`` にすると全画素を同時摂動する通常の SPSA に退化する。
 NUM_CLUSTERS = 3
 
+#: 通常学習でTPを初期化する乱数シード。
+#: 同じ値なら初期TPが一致するため、ピクセル座標だけを変えた比較でも
+#: :data:`NUM_CLUSTERS` によるクラスタ分割を同一にできる。
+#: ``None`` にすると従来どおり実行ごとに異なる初期TPを使う。
+INITIAL_PHASE_SEED = 20260829
+
+#: KMeansによるクラスタ分割の乱数シード。
+#: 同じ初期TP・SLMサイズ・クラスタ数・この値なら、分割は同一になる。
+CLUSTER_KMEANS_SEED = 42
+
 #: 位相更新のモメンタム係数 :math:`\mu`。
 MOMENTUM = 0.90
 
@@ -181,6 +191,16 @@ GRAD_CLIP = 2.0
 #: 通常のc-SPSA学習でMLPへ入力するCCDピクセルの**合計数**。
 #: 全CCD画素から重複なくランダムに選択する。
 MLP_INPUT_PIXELS = 60
+
+#: MLPへ入力する固定CCDピクセルのflatten後インデックス。
+#: ``None`` なら従来どおりランダム選択する。座標最適化の出力を貼り付ける場合は、
+#: ``MLP_INPUT_PIXELS`` と同じ要素数のタプルを指定する。
+MLP_PIXEL_INDICES = None
+
+#: ランダムCCDピクセル選択のシード。``None`` なら実行ごとに別のランダム座標。
+#: クラスタ分割には影響しないため、ランダム基準を複数回試す場合も
+#: :data:`INITIAL_PHASE_SEED` が同じなら、クラスタ分割は共通になる。
+PIXEL_SELECTION_SEED = None
 
 #: MLPの隠れ層。空のタプル ``()`` にすると単層線形分類器へ退化する。
 CLASSIFIER_HIDDEN_DIMS = (32,)
@@ -234,6 +254,47 @@ PIXEL_SEARCH_TRAIN_SIZE_PER_CLASS = TRAIN_SIZE_PER_CLASS
 
 #: TPEの目的関数に使う1クラスあたりの検証画像数。
 PIXEL_SEARCH_VALIDATION_SIZE_PER_CLASS = TEST_SIZE_PER_CLASS
+
+#: TPE探索終了後の最終評価だけに使う1クラスあたりのテスト画像数。
+#: MNIST公式テストデータから取得し、探索中は参照しない。
+PIXEL_SEARCH_TEST_SIZE_PER_CLASS = TEST_SIZE_PER_CLASS
+
+# ============================================================
+# 学習後の入力ピクセル座標最適化（optimize_pixels.py）
+# ============================================================
+
+#: 全CCD画素から一様ランダムに評価し、座標の事前情報を作るマスク数。
+PIXEL_COORD_FREQUENCY_MASKS = 128
+
+#: 高精度ランダムマスクと通常学習時の座標から絞る候補座標数。
+PIXEL_COORD_CANDIDATE_POOL_SIZE = 1024
+
+#: 候補座標内でベイズ代理モデルを作る前に評価する初期マスク数。
+PIXEL_COORD_BO_INITIAL_MASKS = 48
+
+#: BayesianRidge代理モデルとUCB獲得関数による逐次提案回数。
+PIXEL_COORD_BO_TRIALS = 100
+
+#: 初期ランダムマスクのうち高精度集合として扱う上位割合。
+PIXEL_COORD_ELITE_FRACTION = 0.2
+
+#: UCB獲得関数の不確実性項の係数。大きいほど未探索座標を優先する。
+PIXEL_COORD_UCB_BETA = 1.5
+
+#: 次マスク候補を1回のBO反復で生成する数。
+PIXEL_COORD_PROPOSAL_POOL_SIZE = 1024
+
+#: 頻度事前分布と一様分布の混合率。``1.0`` で頻度事前だけを使う。
+PIXEL_COORD_PRIOR_MIX = 0.6
+
+#: 通常学習時の選択座標へ与える事前重み倍率。
+PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT = 1.5
+
+#: 座標探索全体の乱数シード。
+PIXEL_COORD_RANDOM_SEED = 20260829
+
+#: 全マスクを同一条件で比較するために固定するMLP学習シード。
+PIXEL_COORD_MODEL_SEED = 4242
 
 # ============================================================
 # 入出力ディレクトリ
