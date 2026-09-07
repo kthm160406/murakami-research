@@ -29,6 +29,8 @@ class FakeMatlabEngine:
         self.ccd_size = ccd_size
         self.added_paths: list[str] = []
         self.initialized = False
+        self.object_path_open = False
+        self.reference_path_open = True
         self.capture_calls = 0
         self.quit_called = False
 
@@ -38,7 +40,17 @@ class FakeMatlabEngine:
     def matlab_init(self, nargout=0):
         self.initialized = True
 
-    def slm_camera_sync_realimag_phase4(self, real, imag, nargout=0):
+    def ref_shutter(self, on, nargout=0):
+        self.reference_path_open = bool(on)
+
+    def evalin(self, workspace, command, nargout=0):
+        if workspace != "base" or "OPEN:1" not in command:
+            raise AssertionError("物体光路を開くMATLABコマンドを期待しています")
+        self.object_path_open = True
+
+    def slm_camera_sync_realimag_phase4(
+        self, real, imag, out_filename, nargout=0
+    ):
         real_array = np.asarray(real, dtype=np.float64)
         imag_array = np.asarray(imag, dtype=np.float64)
         if real_array.shape != imag_array.shape or real_array.ndim != 3:
@@ -55,7 +67,7 @@ class FakeMatlabEngine:
         intensity = field_signal + row + 0.5 * col + 0.25 * batch + 1.0
         if batch_size == 1:
             intensity = intensity[:, :, 0]
-        np.save(self.output_dir / "intensity.npy", intensity)
+        np.save(self.output_dir / out_filename, intensity)
         self.capture_calls += 1
 
     def quit(self):
@@ -113,6 +125,8 @@ class RealModeInternalTest(unittest.TestCase):
             with patched_real_config(matlab_dir), mock.patch.dict(sys.modules, modules):
                 optical = OpticalSystem()
                 self.assertTrue(engine.initialized)
+                self.assertTrue(engine.object_path_open)
+                self.assertFalse(engine.reference_path_open)
                 self.assertEqual(
                     engine.added_paths,
                     [str(matlab_dir), str(matlab_dir / "npy-matlab")],

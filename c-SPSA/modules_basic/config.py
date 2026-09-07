@@ -118,7 +118,7 @@ TM_DIR = PROJECT_DIR / "data" / "TM"
 # ============================================================
 
 #: 使用するクラス数。MNIST の数字 ``0, 1, ..., NUM_CLASSES-1`` を使う。
-NUM_CLASSES = 2
+NUM_CLASSES = 4
 
 #: 1クラスあたりの訓練枚数。**毎エポック再サンプリングされる**。
 TRAIN_SIZE_PER_CLASS = 300

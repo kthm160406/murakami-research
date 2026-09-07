@@ -270,6 +270,17 @@ class OpticalSystem:
         # （二重オープンや意図しないクローズで表示が壊れる）。
         self._engine.matlab_init(nargout=0)
 
+        # matlab_init の既定状態は、参照光の較正向けに
+        # 「物体光路=閉、参照光路=開」になっている。通常のc-SPSA学習では
+        # SLMで変調した物体光だけを撮影するため、撮影開始前に反転する。
+        self._engine.ref_shutter(0, nargout=0)
+        self._engine.evalin(
+            "base",
+            'writeline(shutter_global, "OPEN:1"); pause(0.5);',
+            nargout=0,
+        )
+        print("[OPTICS] 学習用シャッター設定完了（物体光路=開, 参照光路=閉）")
+
         print("[OPTICS] MATLAB Engine 起動完了")
 
     def _capture_real(self, phi):
@@ -320,6 +331,7 @@ class OpticalSystem:
         self._engine.slm_camera_sync_realimag_phase4(
             matlab.double(np.real(field).astype(np.float64).tolist()),
             matlab.double(np.imag(field).astype(np.float64).tolist()),
+            intensity_path.name,
             nargout=0,
         )
 
