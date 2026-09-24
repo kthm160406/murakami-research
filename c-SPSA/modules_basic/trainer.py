@@ -65,6 +65,22 @@ class Trainer:
         optical (~modules_basic.optics.OpticalSystem): 光学系。測定の唯一の窓口。
         train_dataset: MNIST 訓練セット。
         train_index_map (dict[int, list[int]]): クラス別インデックス。
+        class_pixels (list[torch.Tensor], optional): MLP入力に使うCCD画素。
+            ``None`` なら :func:`~modules_basic.pixel_selection.select_random_pixels`
+            が config に従って選ぶ。ピクセル最適化のように呼び出し側が座標を
+            決めている場合に渡す。
+        clusters (list[list[int]], optional): 計算済みのクラスタ分割。``None``
+            なら初期位相から KMeans で作る。初期TPが同じなら分割も同じになるため、
+            多数の候補を順に学習する探索では計算結果を渡して再利用できる。
+        hidden_dims (tuple[int, ...], optional): MLPの隠れ層。``None`` で config の値。
+        dropout (float, optional): MLPのDropout率。``None`` で config の値。
+        train_size_per_class (int, optional): 1エポック・1クラスあたりの訓練枚数。
+            ``None`` で :data:`~modules_basic.config.TRAIN_SIZE_PER_CLASS`。
+        batch_size (int, optional): ミニバッチサイズ。``None`` で
+            :data:`~modules_basic.config.BATCH_SIZE`。
+        save_figures (bool): ``False`` なら選択ピクセル図を保存しない。
+            候補ごとに図を残さないための指定。
+        verbose (bool): ``False`` なら進捗表示とプログレスバーを出さない。
 
     Attributes:
         W (torch.Tensor): **最適化対象** の SLM 位相 ``(SLM_SIZE, SLM_SIZE)``。
@@ -86,8 +102,17 @@ class Trainer:
         最後のエポック終了時点の ``W`` である。
     """
 
-    def __init__(self, optical, train_dataset, train_index_map):
+    def __init__(self, optical, train_dataset, train_index_map, *,
+                 class_pixels=None, clusters=None, hidden_dims=None, dropout=None,
+                 train_size_per_class=None, batch_size=None,
+                 save_figures=True, verbose=True):
         self.optical = optical
+        self.verbose = verbose
+        self.train_size_per_class = (
+            config.TRAIN_SIZE_PER_CLASS if train_size_per_class is None
+            else train_size_per_class
+        )
+        self.batch_size = config.BATCH_SIZE if batch_size is None else batch_size
         self.train_dataset = train_dataset
         self.train_index_map = train_index_map
 
@@ -107,35 +132,46 @@ class Trainer:
                 device=config.DEVICE,
                 generator=phase_generator,
             ) * 2 * math.pi
-        print(f"[TRAIN] 初期TPシード: {phase_seed}")
+        self._log(f"[TRAIN] 初期TPシード: {phase_seed}")
         self.velocity = torch.zeros_like(self.W)
 
-        # c-SPSA用のクラスタ分割とスケジューラ
-        self.clusters = build_clusters(self.W)
+        # c-SPSA用のクラスタ分割とスケジューラ。
+        # 初期TPが同じなら分割も同じになるため、多数の候補を順番に学習する
+        # 探索では計算済みの分割を渡して KMeans の再計算を省ける。
+        self.clusters = build_clusters(self.W) if clusters is None else clusters
         self.cluster_partition_id = cluster_partition_id(
             self.clusters, config.SLM_SIZE * config.SLM_SIZE
         )
         self.scheduler = ClusterScheduler()
-        print(f"[TRAIN] クラスタ分割完了: サイズ = {[len(c) for c in self.clusters]}")
-        print(f"[TRAIN] クラスタ分割ID: {self.cluster_partition_id}")
+        self._log(f"[TRAIN] クラスタ分割完了: サイズ = {[len(c) for c in self.clusters]}")
+        self._log(f"[TRAIN] クラスタ分割ID: {self.cluster_partition_id}")
 
         # 分類器は学習開始前に用意する。
         # CCDを均等分割して領域平均を取る方式は、8192画素もの平均で
         # 画像ごとの差が消え、光学系固有の固定バイアスだけが残るため使わない
         # （実機では全画像が同じクラスに判定され、精度がちょうど50%に張り付く）。
-        print("[PIXEL] 学習開始前にMLP入力ピクセルを割り当てます")
-        self.class_pixels, n_inputs = select_random_pixels(
-            seed=getattr(config, "PIXEL_SELECTION_SEED", None)
-        )
-        visualize.save_pixel_selection(self.class_pixels)
-        self.classifier = MLPClassifier(n_inputs).to(config.DEVICE)
+        if class_pixels is None:
+            self._log("[PIXEL] 学習開始前にMLP入力ピクセルを割り当てます")
+            self.class_pixels, n_inputs = select_random_pixels(
+                seed=getattr(config, "PIXEL_SELECTION_SEED", None)
+            )
+        else:
+            # 探索側が決めた座標をそのまま使う。候補ごとに図を残さないため、
+            # select_random_pixels の乱数も消費しない。
+            self.class_pixels = list(class_pixels)
+            n_inputs = sum(len(pixels) for pixels in self.class_pixels)
+        if save_figures:
+            visualize.save_pixel_selection(self.class_pixels)
+        self.classifier = MLPClassifier(
+            n_inputs, hidden_dims=hidden_dims, dropout=dropout
+        ).to(config.DEVICE)
         self.classifier_optim = torch.optim.Adam(
             self.classifier.parameters(), lr=config.CLASSIFIER_LR)
         architecture = [n_inputs, *self.classifier.hidden_dims, config.NUM_CLASSES]
         n_parameters = sum(p.numel() for p in self.classifier.parameters())
-        print(f"[PIXEL] MLP分類器を作成: "
-              f"{' → '.join(map(str, architecture))}  "
-              f"Dropout={self.classifier.dropout}  パラメータ数={n_parameters}")
+        self._log(f"[PIXEL] MLP分類器を作成: "
+                  f"{' → '.join(map(str, architecture))}  "
+                  f"Dropout={self.classifier.dropout}  パラメータ数={n_parameters}")
 
         self.criterion = nn.CrossEntropyLoss()
 
@@ -144,6 +180,16 @@ class Trainer:
         self.accuracy_log = []
         self.best_accuracy = 0.0
         self.step = 0
+
+    def _log(self, message):
+        """``verbose`` が有効なときだけ進捗を表示する。
+
+        候補マスクごとに学習を繰り返す探索では、1候補あたり十数行の出力が
+        数十〜数百回積み上がってログが読めなくなるため、呼び出し側から
+        抑制できるようにしている。
+        """
+        if self.verbose:
+            print(message)
 
     # ---------------------------------------------------------
     # 公開API
@@ -221,18 +267,18 @@ class Trainer:
         """
         images, labels = make_subset(
             self.train_dataset, self.train_index_map,
-            config.TRAIN_SIZE_PER_CLASS, shuffle=True,
+            self.train_size_per_class, shuffle=True,
         )
         loader = DataLoader(TensorDataset(images, labels),
-                            batch_size=config.BATCH_SIZE, shuffle=True)
+                            batch_size=self.batch_size, shuffle=True)
 
-        print(f"\n[TRAIN] Epoch {epoch}: {len(labels)}枚を再サンプリング")
+        self._log(f"\n[TRAIN] Epoch {epoch}: {len(labels)}枚を再サンプリング")
 
         n_correct = 0
         n_seen = 0
         loss_sum = 0.0
 
-        progress = tqdm(loader, desc=f"Epoch {epoch}")
+        progress = tqdm(loader, desc=f"Epoch {epoch}") if self.verbose else loader
         for batch_idx, (batch_images, batch_labels) in enumerate(progress):
             accuracy_so_far = 100 * n_correct / max(n_seen, 1)
             loss, correct = self._train_batch(batch_images, batch_labels,
@@ -244,15 +290,16 @@ class Trainer:
             self.loss_log.append(loss)
             self.accuracy_log.append(100 * n_correct / n_seen)
 
-            progress.set_postfix({
-                "loss": f"{loss_sum / (batch_idx + 1):.4f}",
-                "acc": f"{100 * n_correct / n_seen:.1f}%",
-                "shots": self.optical.call_count,  # カメラ撮影の累計枚数
-            })
+            if self.verbose:
+                progress.set_postfix({
+                    "loss": f"{loss_sum / (batch_idx + 1):.4f}",
+                    "acc": f"{100 * n_correct / n_seen:.1f}%",
+                    "shots": self.optical.call_count,  # カメラ撮影の累計枚数
+                })
 
         epoch_accuracy = 100 * n_correct / n_seen
-        print(f"[TRAIN] Epoch {epoch} 終了: loss={loss_sum / len(loader):.4f}  "
-              f"acc={epoch_accuracy:.2f}%  撮影累計={self.optical.call_count}枚")
+        self._log(f"[TRAIN] Epoch {epoch} 終了: loss={loss_sum / len(loader):.4f}  "
+                  f"acc={epoch_accuracy:.2f}%  撮影累計={self.optical.call_count}枚")
 
         if epoch_accuracy > self.best_accuracy:
             self.best_accuracy = epoch_accuracy

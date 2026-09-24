@@ -55,9 +55,8 @@ def select_random_pixels(seed=None):
     Note:
         ``replace=False`` で抽出するためリスト間で画素が重複しない。
     """
-    n_classes = config.NUM_CLASSES
     n_inputs = config.MLP_INPUT_PIXELS
-    class_counts = _class_pixel_counts(n_inputs)
+    _class_pixel_counts(n_inputs)  # 入力数の範囲検査
     n_total_pixels = config.CCD_SIZE * config.CCD_SIZE
 
     fixed_indices = getattr(config, "MLP_PIXEL_INDICES", None)
@@ -81,17 +80,44 @@ def select_random_pixels(seed=None):
             )
         selection_label = "固定座標を使用"
 
+    class_pixels = split_into_class_groups(chosen)
+
+    print(f"[PIXEL] CCD全{n_total_pixels}画素から{n_inputs}画素: {selection_label}")
+    return class_pixels, n_inputs
+
+
+def split_into_class_groups(chosen):
+    """選択済みCCD画素をチェックポイント互換のクラス別グループへ分ける。
+
+    グループ分けは保存形式の互換性のためだけに行うもので、分類時には
+    :func:`~modules_basic.classifier.gather_pixels` が全グループを連結する。
+    したがって分割の仕方は分類結果に影響しない。
+
+    Args:
+        chosen (array_like): flatten後のCCD画素インデックス列。
+
+    Returns:
+        list[torch.Tensor]: 長さ :data:`~modules_basic.config.NUM_CLASSES` の
+        リスト。各要素は昇順に並んだ画素インデックス。
+
+    Note:
+        要素数がクラス数より少ない場合は空のグループができる。
+        :func:`select_random_pixels` は事前に
+        :func:`_class_pixel_counts` で範囲を検査するためこの状況にならないが、
+        TPEが少数の入力数を試す探索経路ではありうる。
+    """
+    chosen = np.asarray(chosen, dtype=np.int64).reshape(-1)
+    base, remainder = divmod(len(chosen), config.NUM_CLASSES)
+
     class_pixels = []
     offset = 0
-    for c in range(n_classes):
-        count = class_counts[c]
+    for class_id in range(config.NUM_CLASSES):
+        count = base + (class_id < remainder)
         block = chosen[offset:offset + count]
         class_pixels.append(torch.tensor(np.sort(block), dtype=torch.long,
                                           device=config.DEVICE))
         offset += count
-
-    print(f"[PIXEL] CCD全{n_total_pixels}画素から{n_inputs}画素: {selection_label}")
-    return class_pixels, n_inputs
+    return class_pixels
 
 
 class IntensityRecorder:

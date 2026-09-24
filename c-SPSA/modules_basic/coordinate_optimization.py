@@ -15,12 +15,7 @@ import numpy as np
 import torch
 
 from . import config
-from .classifier import MLPClassifier
-from .pixel_optimization import (
-    PixelSearchSettings,
-    evaluate_candidate,
-    train_candidate,
-)
+from .pixel_optimization import PixelSearchSettings
 
 
 @dataclass(frozen=True)
@@ -40,20 +35,40 @@ class CoordinateSearchSettings:
     model_seed: int
 
     @classmethod
-    def from_config(cls):
-        """全設定値を :mod:`modules_basic.config` から読み込む。"""
+    def from_config(cls, joint_tp=False):
+        """全設定値を :mod:`modules_basic.config` から読み込む。
+
+        Args:
+            joint_tp (bool): ``True`` なら候補ごとにTPを学習し直す前提で、
+                評価回数に直結する設定を ``PIXEL_JOINT_TP_*`` の値へ置き換える。
+                獲得関数や事前分布の形（``UCB_BETA``、``PRIOR_MIX`` など）は
+                計算量に影響しないためTP固定時と共有する。
+        """
+        frequency_masks = config.PIXEL_COORD_FREQUENCY_MASKS
+        candidate_pool_size = config.PIXEL_COORD_CANDIDATE_POOL_SIZE
+        bo_initial_masks = config.PIXEL_COORD_BO_INITIAL_MASKS
+        bo_trials = config.PIXEL_COORD_BO_TRIALS
+        proposal_pool_size = config.PIXEL_COORD_PROPOSAL_POOL_SIZE
+        model_seed = config.PIXEL_COORD_MODEL_SEED
+        if joint_tp:
+            frequency_masks = config.PIXEL_JOINT_TP_FREQUENCY_MASKS
+            candidate_pool_size = config.PIXEL_JOINT_TP_CANDIDATE_POOL_SIZE
+            bo_initial_masks = config.PIXEL_JOINT_TP_BO_INITIAL_MASKS
+            bo_trials = config.PIXEL_JOINT_TP_BO_TRIALS
+            proposal_pool_size = config.PIXEL_JOINT_TP_PROPOSAL_POOL_SIZE
+            model_seed = config.PIXEL_JOINT_TP_MODEL_SEED
         return cls(
-            frequency_masks=config.PIXEL_COORD_FREQUENCY_MASKS,
-            candidate_pool_size=config.PIXEL_COORD_CANDIDATE_POOL_SIZE,
-            bo_initial_masks=config.PIXEL_COORD_BO_INITIAL_MASKS,
-            bo_trials=config.PIXEL_COORD_BO_TRIALS,
+            frequency_masks=frequency_masks,
+            candidate_pool_size=candidate_pool_size,
+            bo_initial_masks=bo_initial_masks,
+            bo_trials=bo_trials,
             elite_fraction=config.PIXEL_COORD_ELITE_FRACTION,
             ucb_beta=config.PIXEL_COORD_UCB_BETA,
-            proposal_pool_size=config.PIXEL_COORD_PROPOSAL_POOL_SIZE,
+            proposal_pool_size=proposal_pool_size,
             prior_mix=config.PIXEL_COORD_PRIOR_MIX,
             original_prior_weight=config.PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT,
             random_seed=config.PIXEL_COORD_RANDOM_SEED,
-            model_seed=config.PIXEL_COORD_MODEL_SEED,
+            model_seed=model_seed,
         )
 
     def validate(self, available_pixels, input_nodes):
@@ -125,42 +140,32 @@ def _random_mask(rng, pool, input_nodes, weights=None):
     return tuple(sorted(int(value) for value in selected))
 
 
-def _evaluate_mask(
-    columns,
-    train_pool,
-    train_labels,
-    validation_pool,
-    validation_labels,
-    hidden_dims,
-    dropout,
-    pixel_settings,
-    model_seed,
-    cache,
-    label,
-):
-    """固定マスクのMLP検証精度を測定し、同じマスクは再利用する。"""
+def _evaluate_mask(columns, evaluator, model_seed, cache, label):
+    """固定マスクの検証精度を測定し、同じマスクは再利用する。
+
+    Args:
+        columns: 評価するCCD画素インデックス。
+        evaluator: :mod:`~modules_basic.mask_evaluators` の評価器。
+        model_seed (int): 全マスクを同一条件で比較するための学習シード。
+        cache (dict): マスク別の評価結果。同じマスクの再学習を避ける。
+        label (str): 進捗表示用のラベル。
+
+    Returns:
+        MaskEvaluation: 評価済みマスクと検証精度。
+    """
     key = tuple(sorted(int(value) for value in columns))
     if key in cache:
         return cache[key]
 
     started = time.perf_counter()
-    tensor_columns = torch.tensor(key, dtype=torch.long)
-    accuracy, _ = train_candidate(
-        train_pool[:, tensor_columns],
-        train_labels,
-        validation_pool[:, tensor_columns],
-        validation_labels,
-        hidden_dims,
-        dropout,
-        pixel_settings.epochs,
-        pixel_settings.early_stopping_patience,
-        pixel_settings.batch_size,
-        model_seed,
-    )
+    accuracy = evaluator.evaluate(key, model_seed, label=label)
     elapsed = time.perf_counter() - started
     evaluation = MaskEvaluation(key, float(accuracy))
     cache[key] = evaluation
-    print(f"[COORD] {label}: val={accuracy * 100:.2f}%  time={elapsed:.2f}s")
+    print(
+        f"[COORD] {label}: val={accuracy * 100:.2f}%  time={elapsed:.2f}s"
+        f"{evaluator.progress_note()}"
+    )
     return evaluation
 
 
@@ -294,17 +299,23 @@ def _proposal_masks(
 
 def run_coordinate_bayesian_search(
     input_nodes,
-    train_pool,
-    train_labels,
-    validation_pool,
-    validation_labels,
-    hidden_dims,
-    dropout,
-    pixel_settings,
+    evaluator,
     coordinate_settings,
     original_columns=(),
 ):
-    """頻度事前とBayesianRidge-UCBで固定数ピクセルの座標を探索する。"""
+    """頻度事前とBayesianRidge-UCBで固定数ピクセルの座標を探索する。
+
+    Args:
+        input_nodes (int): 固定するMLP入力ピクセル数。
+        evaluator: :mod:`~modules_basic.mask_evaluators` の評価器。マスクを
+            検証精度へ写す方法（TP固定かTP共同学習か）はここで決まる。
+        coordinate_settings (CoordinateSearchSettings): 候補数・試行数・獲得関数。
+        original_columns (array_like): 通常学習で使われていた座標。候補プールへ
+            優先的に入れ、事前重みを上げる。
+
+    Returns:
+        CoordinateSearchResult: 最良マスクと探索統計。
+    """
     if config.MODE != "sim":
         raise RuntimeError("ピクセル座標最適化はsimモード専用です")
     try:
@@ -312,7 +323,7 @@ def run_coordinate_bayesian_search(
     except ImportError as exc:
         raise RuntimeError("座標最適化にはscikit-learnが必要です") from exc
 
-    available_pixels = train_pool.shape[1]
+    available_pixels = evaluator.available_pixels
     coordinate_settings.validate(available_pixels, input_nodes)
     search_started = time.perf_counter()
     rng = np.random.default_rng(coordinate_settings.random_seed)
@@ -329,13 +340,7 @@ def run_coordinate_bayesian_search(
         columns = _random_mask(rng, full_pool, input_nodes)
         frequency_evaluations.append(_evaluate_mask(
             columns,
-            train_pool,
-            train_labels,
-            validation_pool,
-            validation_labels,
-            hidden_dims,
-            dropout,
-            pixel_settings,
+            evaluator,
             coordinate_settings.model_seed,
             cache,
             f"Frequency {index + 1}/{coordinate_settings.frequency_masks}",
@@ -366,13 +371,7 @@ def run_coordinate_bayesian_search(
         columns = _random_mask(rng, candidate_pool, input_nodes, prior_weights)
         candidate_evaluations.append(_evaluate_mask(
             columns,
-            train_pool,
-            train_labels,
-            validation_pool,
-            validation_labels,
-            hidden_dims,
-            dropout,
-            pixel_settings,
+            evaluator,
             coordinate_settings.model_seed,
             cache,
             f"BO initial {index + 1}/{coordinate_settings.bo_initial_masks}",
@@ -407,13 +406,7 @@ def run_coordinate_bayesian_search(
         selected = proposals[int(np.argmax(acquisition))]
         evaluation = _evaluate_mask(
             selected,
-            train_pool,
-            train_labels,
-            validation_pool,
-            validation_labels,
-            hidden_dims,
-            dropout,
-            pixel_settings,
+            evaluator,
             coordinate_settings.model_seed,
             cache,
             f"BO {iteration + 1}/{coordinate_settings.bo_trials}",
@@ -435,50 +428,29 @@ def run_coordinate_bayesian_search(
     )
 
 
-def evaluate_fixed_mask(
-    columns,
-    train_pool,
-    train_labels,
-    validation_pool,
-    validation_labels,
-    test_pool,
-    test_labels,
-    hidden_dims,
-    dropout,
-    pixel_settings: PixelSearchSettings,
-):
-    """探索済み固定座標を複数MLPシードで再学習し、最終テストする。"""
+def evaluate_fixed_mask(columns, evaluator, pixel_settings: PixelSearchSettings):
+    """探索済み固定座標を複数シードで学習し直し、最終テストする。
+
+    Args:
+        columns: 探索が選んだCCD画素インデックス。
+        evaluator: :mod:`~modules_basic.mask_evaluators` の評価器。
+        pixel_settings (PixelSearchSettings): ``mask_seeds`` を使う。
+
+    Returns:
+        FixedMaskEvaluation: 検証・テスト精度の平均と標準偏差。
+    """
     columns = torch.as_tensor(columns, dtype=torch.long)
     validation_accuracies = []
     test_accuracies = []
     for seed in pixel_settings.mask_seeds:
-        validation_accuracy, best_state_dict = train_candidate(
-            train_pool[:, columns],
-            train_labels,
-            validation_pool[:, columns],
-            validation_labels,
-            hidden_dims,
-            dropout,
-            pixel_settings.epochs,
-            pixel_settings.early_stopping_patience,
-            pixel_settings.batch_size,
-            seed,
-        )
-        model = MLPClassifier(
-            len(columns), hidden_dims=hidden_dims, dropout=dropout
-        ).to(config.DEVICE)
-        model.load_state_dict(best_state_dict)
-        test_accuracy = evaluate_candidate(
-            model,
-            test_pool[:, columns],
-            test_labels,
-            batch_size=pixel_settings.batch_size,
+        validation_accuracy, test_accuracy = evaluator.evaluate_with_test(
+            columns, seed, label=f"final seed={seed}"
         )
         validation_accuracies.append(validation_accuracy)
         test_accuracies.append(test_accuracy)
         print(
             f"[COORD/FINAL] seed={seed}: val={validation_accuracy * 100:.2f}%  "
-            f"test={test_accuracy * 100:.2f}%"
+            f"test={test_accuracy * 100:.2f}%{evaluator.progress_note()}"
         )
 
     return FixedMaskEvaluation(

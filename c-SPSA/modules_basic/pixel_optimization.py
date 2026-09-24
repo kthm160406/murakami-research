@@ -1,8 +1,12 @@
 """学習済み光学モデルに対するMLP入力ピクセル数の探索。
 
-``basic_cspsa.py`` が保存した位相 ``W_phase_final.pth`` を固定し、カメラ全画素から
-MLPへ接続する入力ノード数 :math:`N_{in}` をOptuna TPEで探索する。
-光学位相の再学習は行わない。
+カメラ全画素からMLPへ接続する入力ノード数 :math:`N_{in}` をOptuna TPEで探索する。
+
+候補を検証精度へ写す処理は :mod:`~modules_basic.mask_evaluators` が持ち、
+このモジュールは探索アルゴリズムだけを受け持つ。既定では
+``basic_cspsa.py`` が保存した位相 ``W_phase_final.pth`` を固定して
+MLPだけを学習し直す。``optimize_pixels.py --joint-tp`` を使うと、候補ごとに
+TPとMLPをc-SPSAで学習し直す評価器へ差し替わる。
 
 探索の考え方
 ------------
@@ -21,9 +25,9 @@ MLPだけを候補入力次元ごとに作り直す。
 
 実行モード
 ----------
-この最適化工程は透過行列を使う ``sim`` モード専用である。固定位相とTMで訓練・検証
-画像の全CCD画素強度を一度計算し、そのメモリ上の特徴に対してTPE探索を行う。
-``real`` モードでは実行しない。
+この最適化工程は透過行列を使う ``sim`` モード専用で、``real`` モードでは
+実行しない。TP固定時は固定位相とTMで訓練・検証画像の全CCD画素強度を一度計算し、
+そのメモリ上の特徴に対してTPE探索を行う。
 """
 from __future__ import annotations
 
@@ -59,14 +63,29 @@ class PixelSearchSettings:
     penalty: int
 
     @classmethod
-    def from_config(cls):
-        """探索関連の全数値を :mod:`modules_basic.config` から読み込む。"""
+    def from_config(cls, joint_tp=False):
+        """探索関連の全数値を :mod:`modules_basic.config` から読み込む。
+
+        Args:
+            joint_tp (bool): ``True`` なら候補ごとにTPを学習し直す前提で、
+                試行数とマスクシードを ``PIXEL_JOINT_TP_*`` の値に置き換える。
+                1候補あたりの計算量が3桁変わるため、TP固定時と探索規模を
+                共有しない。``epochs`` や ``batch_size`` はMLPだけを学習する
+                経路の設定であり、TP共同学習モードでは
+                :class:`~modules_basic.mask_evaluators.JointTpSettings` が
+                代わりに使われる。
+        """
+        n_trials = config.PIXEL_SEARCH_TRIALS
+        mask_seeds = tuple(config.PIXEL_SEARCH_MASK_SEEDS)
+        if joint_tp:
+            n_trials = config.PIXEL_JOINT_TP_TRIALS
+            mask_seeds = tuple(config.PIXEL_JOINT_TP_MASK_SEEDS)
         return cls(
             min_input_nodes=config.PIXEL_SEARCH_MIN_INPUT_NODES,
             max_input_nodes=config.PIXEL_SEARCH_MAX_INPUT_NODES,
-            n_trials=config.PIXEL_SEARCH_TRIALS,
+            n_trials=n_trials,
             accuracy_threshold=config.PIXEL_SEARCH_ACCURACY_THRESHOLD,
-            mask_seeds=tuple(config.PIXEL_SEARCH_MASK_SEEDS),
+            mask_seeds=mask_seeds,
             epochs=config.PIXEL_SEARCH_EPOCHS,
             early_stopping_patience=config.PIXEL_SEARCH_EARLY_STOPPING_PATIENCE,
             batch_size=config.PIXEL_SEARCH_BATCH_SIZE,
@@ -260,71 +279,31 @@ def evaluate_candidate(model, features, labels, batch_size=256):
     return correct / len(labels)
 
 
-def evaluate_selected_input_nodes(
-    input_nodes,
-    train_pool,
-    train_labels,
-    validation_pool,
-    validation_labels,
-    test_pool,
-    test_labels,
-    hidden_dims,
-    dropout,
-    settings,
-):
+def evaluate_selected_input_nodes(input_nodes, evaluator, settings):
     """採用ピクセル数を探索未使用のテストデータで最終評価する。
 
-    TPEの目的関数と同じマスクシードごとにMLPを学習し直す。学習中の
-    early stoppingには検証データだけを使い、テストデータは最良重みが
-    決まった後の精度計算にのみ使用する。
+    TPEの目的関数と同じマスクシードごとに候補を作り直す。テストデータは
+    探索中には一切参照せず、採用値が決まった後の精度計算にだけ使う。
 
     Args:
         input_nodes (int): TPEが採用したMLP入力ピクセル数。
-        train_pool (torch.Tensor): 探索用学習特徴。
-        train_labels (torch.Tensor): 探索用学習ラベル。
-        validation_pool (torch.Tensor): early stopping用検証特徴。
-        validation_labels (torch.Tensor): 検証ラベル。
-        test_pool (torch.Tensor): 探索中に使用していない最終テスト特徴。
-        test_labels (torch.Tensor): 最終テストラベル。
-        hidden_dims (tuple[int, ...]): MLPの隠れ層構成。
-        dropout (float): MLPのDropout率。
-        settings (PixelSearchSettings): 探索・学習設定。
+        evaluator: :mod:`~modules_basic.mask_evaluators` の評価器。
+        settings (PixelSearchSettings): 探索設定。
 
     Returns:
         tuple[float, float, list[float]]: マスク間の平均テスト精度、標準偏差、
         および各マスクのテスト精度。精度の値域は0～1。
     """
-    available_pixels = train_pool.shape[1]
-    if validation_pool.shape[1] != available_pixels or test_pool.shape[1] != available_pixels:
-        raise ValueError("学習・検証・テスト特徴のCCD画素数が一致しません")
+    available_pixels = evaluator.available_pixels
     settings.validate(available_pixels)
 
     test_accuracies = []
     for seed in settings.mask_seeds:
         columns = subset_columns(available_pixels, input_nodes, seed)
-        _, best_state_dict = train_candidate(
-            train_pool[:, columns],
-            train_labels,
-            validation_pool[:, columns],
-            validation_labels,
-            hidden_dims,
-            dropout,
-            settings.epochs,
-            settings.early_stopping_patience,
-            settings.batch_size,
-            seed,
+        _, test_accuracy = evaluator.evaluate_with_test(
+            columns, seed, label=f"final N_in={input_nodes} seed={seed}"
         )
-        model = MLPClassifier(
-            input_nodes, hidden_dims=hidden_dims, dropout=dropout
-        ).to(config.DEVICE)
-        model.load_state_dict(best_state_dict)
-        accuracy = evaluate_candidate(
-            model,
-            test_pool[:, columns],
-            test_labels,
-            batch_size=settings.batch_size,
-        )
-        test_accuracies.append(accuracy)
+        test_accuracies.append(test_accuracy)
 
     return (
         float(np.mean(test_accuracies)),
@@ -333,18 +312,15 @@ def evaluate_selected_input_nodes(
     )
 
 
-def run_tpe_search(
-    train_pool,
-    train_labels,
-    validation_pool,
-    validation_labels,
-    hidden_dims,
-    dropout,
-    settings,
-):
+def run_tpe_search(evaluator, settings):
     """Optuna TPEで目標精度を満たす最小ピクセル数を探索する。
 
     目標未達の試行には、博士論文5.2節と同じく定数ペナルティ ``P=99999`` を与える。
+
+    Args:
+        evaluator: :mod:`~modules_basic.mask_evaluators` の評価器。マスクを
+            検証精度へ写す方法（TP固定かTP共同学習か）はここで決まる。
+        settings (PixelSearchSettings): 探索範囲・試行数・目標精度。
 
     Returns:
         tuple[optuna.study.Study, optuna.trial.FrozenTrial, bool]: Study、採用試行、
@@ -361,7 +337,7 @@ def run_tpe_search(
             "Optunaが必要です。リポジトリルートで `uv sync` を実行してください"
         ) from exc
 
-    available_pixels = train_pool.shape[1]
+    available_pixels = evaluator.available_pixels
     settings.validate(available_pixels)
     repeat_seeds = settings.mask_seeds
 
@@ -374,19 +350,9 @@ def run_tpe_search(
         accuracies = []
         for seed in repeat_seeds:
             columns = subset_columns(available_pixels, input_nodes, seed)
-            accuracy, _ = train_candidate(
-                train_pool[:, columns],
-                train_labels,
-                validation_pool[:, columns],
-                validation_labels,
-                hidden_dims,
-                dropout,
-                settings.epochs,
-                settings.early_stopping_patience,
-                settings.batch_size,
-                seed,
-            )
-            accuracies.append(accuracy)
+            accuracies.append(evaluator.evaluate(
+                columns, seed, label=f"TPE trial={trial.number} N_in={input_nodes}"
+            ))
 
         mean_accuracy = float(np.mean(accuracies))
         std_accuracy = float(np.std(accuracies))
@@ -397,6 +363,7 @@ def run_tpe_search(
             f"[TPE] Trial {trial.number}: N_in={input_nodes}, "
             f"val={mean_accuracy * 100:.2f}% "
             f"± {std_accuracy * 100:.2f}%"
+            f"{evaluator.progress_note()}"
         )
 
         if mean_accuracy >= settings.accuracy_threshold:

@@ -297,6 +297,82 @@ PIXEL_COORD_RANDOM_SEED = 20260829
 PIXEL_COORD_MODEL_SEED = 4242
 
 # ============================================================
+# TP共同学習モード（optimize_pixels.py --joint-tp）
+# ============================================================
+#
+# 既定の最適化はTPを固定し、一度だけ撮影した全CCD画素の特徴プールから
+# 候補マスクの列を抜き出して評価する。TPを固定しない場合はこのキャッシュが
+# 使えず、候補マスク1つにつき ``basic_cspsa.py`` 1回分の学習が必要になる。
+#
+# 初期TPは :data:`INITIAL_PHASE_SEED` から生成されるため、全候補で同一の
+# 位相・同一のクラスタ分割から学習が始まる。候補間の差はマスクと、
+# そのマスクが生む損失を通じたc-SPSAの軌跡だけになる。
+
+#: 候補マスクごとにTPを固定せず、c-SPSAで学習し直すかどうか。
+#: コマンドラインの ``--joint-tp`` / ``--no-joint-tp`` で上書きできる。
+#:
+#: .. warning::
+#:    1候補あたりの光学撮影枚数が
+#:    ``2 × 訓練枚数 × エポック数 + 検証枚数`` になる。既定値では1候補
+#:    約12,400枚で、TP固定時の探索全体（3,600枚）の約3.4倍を候補ごとに使う。
+PIXEL_JOINT_TP = False
+
+#: 候補1つあたりのc-SPSA学習エポック数。
+PIXEL_JOINT_TP_EPOCHS = EPOCHS
+
+#: 候補学習に使う1クラスあたりの訓練枚数。毎エポック再サンプリングされる。
+PIXEL_JOINT_TP_TRAIN_SIZE_PER_CLASS = TRAIN_SIZE_PER_CLASS
+
+#: 候補の良否を決める1クラスあたりの検証枚数。MNIST訓練データのうち、
+#: 候補学習に使わない範囲から取る。
+PIXEL_JOINT_TP_VALIDATION_SIZE_PER_CLASS = 100
+
+#: 探索完了後の最終評価だけに使う1クラスあたりのテスト枚数。
+#: MNIST公式テストデータから取得し、探索中は参照しない。
+PIXEL_JOINT_TP_TEST_SIZE_PER_CLASS = 100
+
+#: 候補学習のミニバッチサイズ。
+PIXEL_JOINT_TP_BATCH_SIZE = BATCH_SIZE
+
+#: 検証・テスト撮影を分割するバッチサイズ。大きいほど速いがメモリを使う。
+PIXEL_JOINT_TP_EVAL_BATCH_SIZE = 200
+
+#: 候補学習の乱数シード。MLP初期化・バッチ順序・SPSA摂動符号を固定し、
+#: 全候補を同一条件で比較するために使う。初期TPは :data:`INITIAL_PHASE_SEED`
+#: が決めるため、この値とは独立している。
+PIXEL_JOINT_TP_MODEL_SEED = PIXEL_COORD_MODEL_SEED
+
+# --- 探索規模（TP固定時より大幅に小さくする） -----------------
+#
+# TP固定時の既定値をそのまま使うと候補評価が879回になり、1候補5分として
+# 約3日かかる。TP共同学習モードでは専用の規模をここで指定する。
+# 候補評価回数 = TRIALS × len(MASK_SEEDS)
+#              + FREQUENCY_MASKS + BO_INITIAL_MASKS + BO_TRIALS
+#              + len(MASK_SEEDS)
+# 既定値では 24 + 48 + 1 = 73回。
+
+#: 入力数TPEの試行数。
+PIXEL_JOINT_TP_TRIALS = 24
+
+#: TPE 1試行あたりのマスク乱数シード。要素数がそのまま評価回数の倍率になる。
+PIXEL_JOINT_TP_MASK_SEEDS = (100, )
+
+#: 座標の事前情報を作る一様ランダムマスク数。
+PIXEL_JOINT_TP_FREQUENCY_MASKS = 16
+
+#: 頻度事前から絞る候補座標数。
+PIXEL_JOINT_TP_CANDIDATE_POOL_SIZE = 512
+
+#: 代理モデルを作る前に評価する初期マスク数。
+PIXEL_JOINT_TP_BO_INITIAL_MASKS = 8
+
+#: BayesianRidge代理モデルとUCBによる逐次提案回数。
+PIXEL_JOINT_TP_BO_TRIALS = 24
+
+#: 1回のBO反復で生成する未評価候補マスク数。光学撮影は増えない。
+PIXEL_JOINT_TP_PROPOSAL_POOL_SIZE = 1024
+
+# ============================================================
 # 入出力ディレクトリ
 # ============================================================
 

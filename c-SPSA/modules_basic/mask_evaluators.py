@@ -1,0 +1,379 @@
+"""候補ピクセルマスクを検証精度へ写す2種類の評価器。
+
+ピクセル数探索（:mod:`~modules_basic.pixel_optimization`）と座標探索
+（:mod:`~modules_basic.coordinate_optimization`）は、どちらも「CCD画素の
+部分集合 → 検証精度」という写像を何百回も呼ぶ。その写像の中身だけを
+差し替えられるように、探索アルゴリズムから評価方法を分離したのがこのモジュール。
+
+==================================== =========================================
+評価器                               TPの扱い
+==================================== =========================================
+:class:`CachedFeatureEvaluator`      学習済みTPで一度だけ撮影し、以降は
+                                     特徴プールの列を抜き出すだけ（TP固定）
+:class:`JointTpEvaluator`            候補ごとにc-SPSAでTPとMLPを学習し直す
+                                     （TP非固定）
+==================================== =========================================
+
+どちらを選ぶかで比較の意味と計算量が大きく変わる。
+
+TP固定（:class:`CachedFeatureEvaluator`）
+-----------------------------------------
+全候補がまったく同じ光学条件を共有するため、精度差はマスクの違いだけに
+由来する。撮影は探索全体で1回で済む。一方で、選ばれた座標は「そのTPに対して
+良い座標」であり、TPを学習し直したときに最適である保証はない。
+
+TP非固定（:class:`JointTpEvaluator`）
+-------------------------------------
+候補ごとに :class:`~modules_basic.trainer.Trainer` を作り、
+``basic_cspsa.py`` 1回分と同じc-SPSA学習を行う。初期TPは
+:data:`~modules_basic.config.INITIAL_PHASE_SEED` から生成されるため全候補で
+共通で、クラスタ分割も一致する。候補間の差はマスクと、そのマスクが生む損失を
+通じたc-SPSAの軌跡だけになる。
+
+.. warning::
+   1候補あたりの撮影枚数は ``2 × 訓練枚数 × エポック数 + 検証枚数`` になる。
+   さらに、TPの学習自体が確率的であるため候補の評価値にはc-SPSAの学習ばらつきが
+   そのまま乗る。実測では同一条件・同一座標でもテスト精度の標準偏差が
+   約0.57ポイントあり、これは最適化座標とランダム座標の差（sim で約1.0ポイント）
+   と同じオーダーである。多数の候補から最大値を選ぶと、良い座標ではなく
+   たまたま学習がうまくいった候補を拾いやすい。候補数を絞り、
+   :data:`~modules_basic.config.PIXEL_JOINT_TP_MASK_SEEDS` を複数にして
+   平均を取ることを検討する。
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+
+import numpy as np
+import torch
+
+from . import config
+from .classifier import MLPClassifier
+from .pixel_optimization import (
+    evaluate_candidate,
+    seed_everything,
+    train_candidate,
+)
+from .pixel_selection import split_into_class_groups
+from .trainer import Trainer
+
+
+def _normalized_columns(columns):
+    """マスクを昇順・重複なしのタプルへそろえる。"""
+    if isinstance(columns, torch.Tensor):
+        values = columns.detach().cpu().numpy()
+    else:
+        values = np.asarray(columns)
+    return tuple(sorted(int(value) for value in np.asarray(values).reshape(-1)))
+
+
+class CachedFeatureEvaluator:
+    """学習済みTPを固定し、撮影済み特徴プールからマスクを評価する。
+
+    :meth:`evaluate` は ``train_pool[:, columns]`` を切り出してMLPだけを
+    学習し直す。光学系は一切呼ばれないため、1候補あたり数秒で終わる。
+
+    Args:
+        train_pool (torch.Tensor): 探索用学習特徴 ``(N, CCD_SIZE**2)``。
+        train_labels (torch.Tensor): 対応するラベル。
+        validation_pool (torch.Tensor): 検証特徴。
+        validation_labels (torch.Tensor): 検証ラベル。
+        test_pool (torch.Tensor): 探索に使わない最終テスト特徴。
+        test_labels (torch.Tensor): 最終テストラベル。
+        hidden_dims (tuple[int, ...]): MLPの隠れ層構成。
+        dropout (float): MLPのDropout率。
+        settings (~modules_basic.pixel_optimization.PixelSearchSettings):
+            MLP学習の epoch・patience・バッチサイズ。
+    """
+
+    #: 候補ごとにTPを学習し直すかどうか。ログ表示と再現情報に使う。
+    tp_trained_per_mask = False
+
+    def __init__(self, train_pool, train_labels, validation_pool,
+                 validation_labels, test_pool, test_labels, hidden_dims,
+                 dropout, settings):
+        available_pixels = train_pool.shape[1]
+        if validation_pool.shape[1] != available_pixels:
+            raise ValueError("学習特徴と検証特徴のCCD画素数が一致しません")
+        if test_pool.shape[1] != available_pixels:
+            raise ValueError("学習特徴とテスト特徴のCCD画素数が一致しません")
+
+        self.train_pool = train_pool
+        self.train_labels = train_labels
+        self.validation_pool = validation_pool
+        self.validation_labels = validation_labels
+        self.test_pool = test_pool
+        self.test_labels = test_labels
+        self.hidden_dims = hidden_dims
+        self.dropout = dropout
+        self.settings = settings
+
+    @property
+    def available_pixels(self):
+        """評価対象にできるCCD画素数。"""
+        return self.train_pool.shape[1]
+
+    def describe(self):
+        """ログ用に評価方法を1行で説明する。"""
+        return (
+            f"TP固定・特徴キャッシュ（学習{len(self.train_labels)}枚 / "
+            f"検証{len(self.validation_labels)}枚 / "
+            f"テスト{len(self.test_labels)}枚）"
+        )
+
+    def progress_note(self):
+        """探索側のログへ付け足す進捗情報。この評価器では不要。"""
+        return ""
+
+    def _train(self, columns, seed):
+        index = torch.tensor(columns, dtype=torch.long)
+        return train_candidate(
+            self.train_pool[:, index],
+            self.train_labels,
+            self.validation_pool[:, index],
+            self.validation_labels,
+            self.hidden_dims,
+            self.dropout,
+            self.settings.epochs,
+            self.settings.early_stopping_patience,
+            self.settings.batch_size,
+            seed,
+        )
+
+    def evaluate(self, columns, seed, label=""):
+        """マスクの検証精度（0～1）を返す。"""
+        columns = _normalized_columns(columns)
+        accuracy, _ = self._train(columns, seed)
+        return float(accuracy)
+
+    def evaluate_with_test(self, columns, seed, label=""):
+        """検証精度と、探索未使用テストデータでの精度を返す。"""
+        columns = _normalized_columns(columns)
+        accuracy, best_state_dict = self._train(columns, seed)
+        model = MLPClassifier(
+            len(columns), hidden_dims=self.hidden_dims, dropout=self.dropout
+        ).to(config.DEVICE)
+        model.load_state_dict(best_state_dict)
+        index = torch.tensor(columns, dtype=torch.long)
+        test_accuracy = evaluate_candidate(
+            model,
+            self.test_pool[:, index],
+            self.test_labels,
+            batch_size=self.settings.batch_size,
+        )
+        return float(accuracy), float(test_accuracy)
+
+
+@dataclass(frozen=True)
+class JointTpSettings:
+    """候補ごとにc-SPSA学習を行うときの学習条件。"""
+
+    epochs: int
+    train_size_per_class: int
+    validation_size_per_class: int
+    test_size_per_class: int
+    batch_size: int
+    eval_batch_size: int
+
+    @classmethod
+    def from_config(cls):
+        """``PIXEL_JOINT_TP_*`` を :mod:`modules_basic.config` から読み込む。"""
+        return cls(
+            epochs=config.PIXEL_JOINT_TP_EPOCHS,
+            train_size_per_class=config.PIXEL_JOINT_TP_TRAIN_SIZE_PER_CLASS,
+            validation_size_per_class=config.PIXEL_JOINT_TP_VALIDATION_SIZE_PER_CLASS,
+            test_size_per_class=config.PIXEL_JOINT_TP_TEST_SIZE_PER_CLASS,
+            batch_size=config.PIXEL_JOINT_TP_BATCH_SIZE,
+            eval_batch_size=config.PIXEL_JOINT_TP_EVAL_BATCH_SIZE,
+        )
+
+    def validate(self):
+        """学習条件と再現性の前提を検査する。"""
+        positive = (
+            self.epochs,
+            self.train_size_per_class,
+            self.validation_size_per_class,
+            self.test_size_per_class,
+            self.eval_batch_size,
+        )
+        if any(value < 1 for value in positive):
+            raise ValueError("TP共同学習モードの枚数・epoch・評価バッチは1以上にしてください")
+        if self.batch_size < 2:
+            raise ValueError("BatchNormを使うため batch_size は2以上にしてください")
+
+        # 最後のミニバッチが1枚だけになると、学習モードのBatchNormが
+        # 分散を計算できず実行時エラーになる。
+        n_train = self.train_size_per_class * config.NUM_CLASSES
+        if n_train % self.batch_size == 1:
+            raise ValueError(
+                "最後のミニバッチが1枚になる組み合わせです。"
+                f"訓練枚数={n_train}, batch_size={self.batch_size}"
+            )
+
+        # 初期TPが実行ごとに変わると、候補間の比較が成立しない。
+        if getattr(config, "INITIAL_PHASE_SEED", None) is None:
+            raise ValueError(
+                "TP共同学習モードでは INITIAL_PHASE_SEED を固定してください。"
+                "None のままだと候補ごとに初期TPが変わり、精度差がマスクに"
+                "由来するのか初期位相に由来するのか区別できません"
+            )
+
+    def shots_per_mask(self):
+        """候補1つあたりの光学撮影枚数を返す。
+
+        c-SPSAは1バッチにつき :math:`L^0` と :math:`L^+` の2回撮影するため、
+        学習で ``2 × 訓練枚数 × エポック数`` 枚、検証で ``検証枚数`` 枚使う。
+        """
+        n_train = self.train_size_per_class * config.NUM_CLASSES
+        n_validation = self.validation_size_per_class * config.NUM_CLASSES
+        return 2 * n_train * self.epochs + n_validation
+
+
+class JointTpEvaluator:
+    """候補マスクごとにTPとMLPをc-SPSAで学習し直して評価する。
+
+    初期TPは :data:`~modules_basic.config.INITIAL_PHASE_SEED` から作られるため
+    全候補で共通になる。クラスタ分割も初期TPから決まるので、最初の候補で
+    計算した分割を以降の候補で再利用する（KMeansの再計算を省くだけで、
+    結果は毎回計算した場合と同一）。
+
+    Args:
+        optical (~modules_basic.optics.OpticalSystem): 探索中ずっと開いたままの光学系。
+        train_dataset: MNIST訓練セット。
+        train_index_map (dict[int, list[int]]): クラス別インデックス。
+        validation_images (torch.Tensor): 候補の良否を決める検証画像。
+        validation_labels (torch.Tensor): 検証ラベル。
+        test_images (torch.Tensor): 探索完了後にだけ使うテスト画像。
+        test_labels (torch.Tensor): テストラベル。
+        hidden_dims (tuple[int, ...]): MLPの隠れ層構成。
+        dropout (float): MLPのDropout率。
+        settings (JointTpSettings): 候補学習の条件。
+        planned_evaluations (int, optional): 予定している候補評価回数。
+            残り時間の見積もり表示だけに使う。
+    """
+
+    #: 候補ごとにTPを学習し直すかどうか。ログ表示と再現情報に使う。
+    tp_trained_per_mask = True
+
+    def __init__(self, optical, train_dataset, train_index_map,
+                 validation_images, validation_labels, test_images, test_labels,
+                 hidden_dims, dropout, settings, planned_evaluations=None):
+        settings.validate()
+
+        self.optical = optical
+        self.train_dataset = train_dataset
+        self.train_index_map = train_index_map
+        self.validation_images = validation_images
+        self.validation_labels = validation_labels
+        self.test_images = test_images
+        self.test_labels = test_labels
+        self.hidden_dims = hidden_dims
+        self.dropout = dropout
+        self.settings = settings
+        self.planned_evaluations = planned_evaluations
+
+        #: 最初の候補学習で確定するクラスタ分割。以降は再利用する。
+        self.clusters = None
+        #: クラスタ分割の識別子。``basic_cspsa.py`` のログと突き合わせる。
+        self.cluster_partition_id = None
+
+        self._completed = 0
+        self._elapsed_total = 0.0
+
+    @property
+    def available_pixels(self):
+        """評価対象にできるCCD画素数。"""
+        return config.CCD_SIZE * config.CCD_SIZE
+
+    def describe(self):
+        """ログ用に評価方法を1行で説明する。"""
+        return (
+            f"TP非固定・候補ごとにc-SPSA学習"
+            f"（{self.settings.epochs}epoch / "
+            f"学習{self.settings.train_size_per_class * config.NUM_CLASSES}枚 / "
+            f"検証{len(self.validation_labels)}枚 / "
+            f"テスト{len(self.test_labels)}枚 / "
+            f"1候補{self.settings.shots_per_mask()}撮影）"
+        )
+
+    def progress_note(self):
+        """完了数・1候補あたり平均時間・残り時間の見積もりを返す。"""
+        if self._completed == 0:
+            return ""
+        mean_seconds = self._elapsed_total / self._completed
+        note = f"  [{self._completed}"
+        if self.planned_evaluations:
+            note += f"/{self.planned_evaluations}"
+        note += f" 平均{mean_seconds:.0f}s"
+        if self.planned_evaluations:
+            remaining = max(self.planned_evaluations - self._completed, 0)
+            note += f" 残り約{remaining * mean_seconds / 3600:.1f}h"
+        return note + "]"
+
+    def _train(self, columns, seed):
+        """1つのマスクでTPとMLPをc-SPSA学習し、学習後のTrainerを返す。"""
+        seed_everything(seed)
+        trainer = Trainer(
+            self.optical,
+            self.train_dataset,
+            self.train_index_map,
+            class_pixels=split_into_class_groups(columns),
+            clusters=self.clusters,
+            hidden_dims=self.hidden_dims,
+            dropout=self.dropout,
+            train_size_per_class=self.settings.train_size_per_class,
+            batch_size=self.settings.batch_size,
+            save_figures=False,
+            verbose=False,
+        )
+        if self.clusters is None:
+            self.clusters = trainer.clusters
+            self.cluster_partition_id = trainer.cluster_partition_id
+            print(
+                f"[JOINT] 初期TPシード={config.INITIAL_PHASE_SEED}  "
+                f"クラスタ分割ID: {self.cluster_partition_id}"
+            )
+        trainer.run(self.settings.epochs)
+        return trainer
+
+    def _accuracy(self, trainer, images, labels):
+        """学習後のTPと分類器で、分割撮影しながら正解率を求める。
+
+        画像はCPU上に置いたまま受け取り、撮影するバッチだけをデバイスへ送る。
+        検証・テストセットを丸ごとGPUに載せずに済ませるため。
+        """
+        correct = 0
+        for start in range(0, len(labels), self.settings.eval_batch_size):
+            stop = start + self.settings.eval_batch_size
+            batch_images = images[start:stop].to(config.DEVICE)
+            batch_labels = labels[start:stop].to(config.DEVICE)
+            predictions = trainer.predict(batch_images)
+            correct += (predictions == batch_labels).sum().item()
+        return correct / len(labels)
+
+    def evaluate(self, columns, seed, label=""):
+        """マスクの検証精度（0～1）を返す。"""
+        accuracy, _ = self._evaluate(columns, seed, with_test=False)
+        return accuracy
+
+    def evaluate_with_test(self, columns, seed, label=""):
+        """検証精度と、探索未使用テストデータでの精度を返す。"""
+        return self._evaluate(columns, seed, with_test=True)
+
+    def _evaluate(self, columns, seed, with_test):
+        columns = _normalized_columns(columns)
+        started = time.perf_counter()
+        trainer = self._train(columns, seed)
+        validation_accuracy = self._accuracy(
+            trainer, self.validation_images, self.validation_labels
+        )
+        test_accuracy = None
+        if with_test:
+            test_accuracy = self._accuracy(
+                trainer, self.test_images, self.test_labels
+            )
+
+        self._completed += 1
+        self._elapsed_total += time.perf_counter() - started
+        return float(validation_accuracy), test_accuracy

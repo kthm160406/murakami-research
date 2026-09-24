@@ -9,10 +9,22 @@ Optuna TPEで探索する。入力数の決定後は、頻度事前とBayesianRi
 
 引数なしでは、``classifier_final.pth`` と ``W_phase_final.pth`` の両方を含む
 最新のsim実行結果を自動選択する。
+
+TPの扱い
+--------
+既定では保存済みTPを固定し、一度だけ撮影した全CCD画素の特徴プールから候補を
+評価する。``--joint-tp`` を付けると、候補ごとにTPとMLPをc-SPSAで学習し直す。
+初期TPは ``config.INITIAL_PHASE_SEED`` から生成されるため全候補で共通になり、
+クラスタ分割も一致する。``--joint-tp`` では保存済みの ``W_phase_final.pth`` は
+探索に使わず、MLP構成と元の選択座標だけを学習結果から読み取る。
+
+1候補あたりの撮影枚数が ``2 × 訓練枚数 × エポック数 + 検証枚数`` になるため、
+探索規模は ``config.PIXEL_JOINT_TP_*`` の専用設定で別に指定する。
 """
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import sys
 import traceback
 from datetime import datetime
@@ -30,6 +42,11 @@ from modules_basic.coordinate_optimization import (
 )
 from modules_basic.datasets import indices_by_class, load_mnist
 from modules_basic.execution_log import tee_console_output
+from modules_basic.mask_evaluators import (
+    CachedFeatureEvaluator,
+    JointTpEvaluator,
+    JointTpSettings,
+)
 from modules_basic.optics import OpticalSystem
 from modules_basic.pixel_optimization import (
     PixelSearchSettings,
@@ -39,13 +56,22 @@ from modules_basic.pixel_optimization import (
 
 
 def parse_args():
-    """結果ディレクトリだけをコマンドラインから受け取る。"""
+    """結果ディレクトリとTPの扱いをコマンドラインから受け取る。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "run_dir",
         nargs="?",
         type=Path,
         help="basic_cspsa.py のsim結果ディレクトリ（省略時は最新）",
+    )
+    parser.add_argument(
+        "--joint-tp",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "候補ピクセルごとにTPを固定せずc-SPSAで学習し直す。"
+            "省略時はconfig.PIXEL_JOINT_TPに従う"
+        ),
     )
     return parser.parse_args()
 
@@ -70,6 +96,7 @@ def write_recommended_config(
     dropout,
     coordinate_validation_accuracy,
     final_evaluation,
+    evaluation_method,
 ):
     """探索結果とconfig.pyへの反映手順をUTF-8テキストで保存する。"""
     try:
@@ -83,6 +110,7 @@ def write_recommended_config(
 
 生成時刻: {datetime.now().astimezone().isoformat(timespec='seconds')}
 使用した学習結果: {source_run}
+候補の評価方法: {evaluation_method}
 座標探索時の最高検証精度: {coordinate_validation_accuracy * 100:.2f}%
 最終検証精度: {final_evaluation.mean_validation_accuracy * 100:.2f}% ± {final_evaluation.std_validation_accuracy * 100:.2f}%
 未使用テストデータでの最終精度: {final_evaluation.mean_test_accuracy * 100:.2f}% ± {final_evaluation.std_test_accuracy * 100:.2f}%
@@ -174,11 +202,15 @@ def subset_with_offset(dataset, index_map, start, n_per_class):
     return images, labels
 
 
-def build_feature_data(phase):
+def build_feature_data(phase, optical):
     """固定位相とTMで学習・検証・最終テスト用の全CCD画素特徴を取得する。
 
     MNIST公式訓練データ内で探索用の学習セットと検証セットを重複なく分ける。
     MNIST公式テストデータはTPE探索に渡さず、採用ピクセル数の最終評価だけに使う。
+
+    Args:
+        phase (torch.Tensor): 固定する学習済みSLM位相。
+        optical (~modules_basic.optics.OpticalSystem): 呼び出し側が管理する光学系。
     """
     train_dataset, test_dataset = load_mnist()
     train_index_map = indices_by_class(train_dataset)
@@ -203,28 +235,24 @@ def build_feature_data(phase):
         config.PIXEL_SEARCH_TEST_SIZE_PER_CLASS,
     )
 
-    optical = OpticalSystem()
-    try:
-        train_pool = capture_feature_pool(
-            optical,
-            train_images,
-            phase,
-            config.PIXEL_SEARCH_CAPTURE_BATCH_SIZE,
-        )
-        validation_pool = capture_feature_pool(
-            optical,
-            validation_images,
-            phase,
-            config.PIXEL_SEARCH_CAPTURE_BATCH_SIZE,
-        )
-        test_pool = capture_feature_pool(
-            optical,
-            test_images,
-            phase,
-            config.PIXEL_SEARCH_CAPTURE_BATCH_SIZE,
-        )
-    finally:
-        optical.close()
+    train_pool = capture_feature_pool(
+        optical,
+        train_images,
+        phase,
+        config.PIXEL_SEARCH_CAPTURE_BATCH_SIZE,
+    )
+    validation_pool = capture_feature_pool(
+        optical,
+        validation_images,
+        phase,
+        config.PIXEL_SEARCH_CAPTURE_BATCH_SIZE,
+    )
+    test_pool = capture_feature_pool(
+        optical,
+        test_images,
+        phase,
+        config.PIXEL_SEARCH_CAPTURE_BATCH_SIZE,
+    )
 
     return (
         train_pool,
@@ -232,6 +260,68 @@ def build_feature_data(phase):
         validation_pool,
         validation_labels,
         test_pool,
+        test_labels,
+    )
+
+
+def build_joint_tp_data(settings):
+    """TP共同学習モード用に、学習母集団と検証・テスト画像を切り分ける。
+
+    候補ごとのc-SPSA学習は毎エポック訓練データを引き直す。そのため
+    「学習に使われうる画像」と検証画像が重ならないよう、各クラスの末尾を
+    検証用に取り置き、残りを学習の母集団としてTrainerへ渡す。
+    最終テストにはMNIST公式テストデータを使い、探索中は参照しない。
+
+    Args:
+        settings (JointTpSettings): 候補学習の条件。
+
+    Returns:
+        tuple: ``(train_dataset, search_index_map, validation_images,
+        validation_labels, test_images, test_labels)``
+    """
+    train_dataset, test_dataset = load_mnist()
+    train_index_map = indices_by_class(train_dataset)
+    test_index_map = indices_by_class(test_dataset)
+
+    n_validation = settings.validation_size_per_class
+    search_index_map = {}
+    validation_indices = []
+    for class_id in range(config.NUM_CLASSES):
+        candidates = train_index_map[class_id]
+        if len(candidates) < settings.train_size_per_class + n_validation:
+            raise ValueError(
+                f"クラス{class_id}のMNIST訓練枚数が不足しています: "
+                f"必要={settings.train_size_per_class + n_validation}, "
+                f"利用可能={len(candidates)}"
+            )
+        search_index_map[class_id] = candidates[:len(candidates) - n_validation]
+        validation_indices.extend(candidates[len(candidates) - n_validation:])
+
+    validation_images = torch.stack(
+        [train_dataset[index][0] for index in validation_indices]
+    )
+    validation_labels = torch.tensor(
+        [train_dataset[index][1] for index in validation_indices], dtype=torch.long
+    )
+    test_images, test_labels = subset_with_offset(
+        test_dataset, test_index_map, 0, settings.test_size_per_class
+    )
+
+    n_pool = min(len(indices) for indices in search_index_map.values())
+    print(
+        f"[DATA] 候補学習の母集団: 1クラス{n_pool}枚から毎エポック"
+        f"{settings.train_size_per_class}枚を再サンプリング"
+    )
+    print(
+        f"[DATA] 検証{len(validation_labels)}枚は学習母集団と重複なし / "
+        f"最終テスト{len(test_labels)}枚は探索未使用"
+    )
+    return (
+        train_dataset,
+        search_index_map,
+        validation_images,
+        validation_labels,
+        test_images,
         test_labels,
     )
 
@@ -244,10 +334,11 @@ def main(args, optimization_results_dir):
             "ピクセル数最適化はsimモード専用です。config.MODEを'sim'にしてください"
         )
 
+    joint_tp = config.PIXEL_JOINT_TP if args.joint_tp is None else args.joint_tp
+
     run_dir = find_run_dir(args.run_dir)
     print(f"[SETUP] 使用する学習結果: {run_dir}")
     print(f"[SETUP] 最適化結果保存先: {optimization_results_dir}")
-    print("[FLOW] 1/5 学習済みTPとTMから学習・検証・最終テスト特徴を取得")
     checkpoint = torch.load(
         run_dir / "classifier_final.pth", map_location="cpu", weights_only=False
     )
@@ -267,15 +358,42 @@ def main(args, optimization_results_dir):
     if checkpoint.get("num_classes") != config.NUM_CLASSES:
         raise ValueError("チェックポイントと config.NUM_CLASSES が一致しません")
 
-    settings = PixelSearchSettings.from_config()
-    settings.validate(config.CCD_SIZE ** 2)
-    coordinate_settings = CoordinateSearchSettings.from_config()
+    settings = PixelSearchSettings.from_config(joint_tp=joint_tp)
+    coordinate_settings = CoordinateSearchSettings.from_config(joint_tp=joint_tp)
     hidden_dims = tuple(checkpoint["hidden_dims"])
     dropout = float(checkpoint["dropout"])
     original_columns = torch.cat([
         torch.as_tensor(pixels, dtype=torch.long)
         for pixels in checkpoint["class_pixels"]
     ]).unique()
+
+    joint_settings = None
+    if joint_tp:
+        joint_settings = JointTpSettings.from_config()
+        joint_settings.validate()
+
+        # 推奨入力数がクラス数を下回ると basic_cspsa.py 側のピクセル割り当てが
+        # 通らず、せっかくの推奨値を本実験に使えない。
+        if settings.min_input_nodes < config.NUM_CLASSES:
+            print(
+                f"[SETUP] 入力数の下限を{settings.min_input_nodes}から"
+                f"{config.NUM_CLASSES}へ引き上げます"
+                "（basic_cspsa.pyがクラス数未満の入力数を受け付けないため）"
+            )
+            settings = dataclasses.replace(
+                settings, min_input_nodes=config.NUM_CLASSES
+            )
+
+        # 保存済みTPは探索に使わないが、初期TPが違うと本実験と前提がずれる。
+        source_phase_seed = checkpoint.get("initial_phase_seed")
+        if source_phase_seed != config.INITIAL_PHASE_SEED:
+            print(
+                f"[WARN] 学習結果の初期TPシード({source_phase_seed})と"
+                f"config.INITIAL_PHASE_SEED({config.INITIAL_PHASE_SEED})が異なります。"
+                "候補学習はconfigの値で初期化されます"
+            )
+
+    settings.validate(config.CCD_SIZE ** 2)
     print(
         f"[SETUP] 数探索: {settings.min_input_nodes}～{settings.max_input_nodes}px  "
         f"TPE={settings.n_trials}試行  目標精度={settings.accuracy_threshold * 100:.2f}%"
@@ -285,57 +403,95 @@ def main(args, optimization_results_dir):
         f"候補座標={coordinate_settings.candidate_pool_size}  "
         f"BO={coordinate_settings.bo_initial_masks}+{coordinate_settings.bo_trials}"
     )
+    print(f"[SETUP] MLP構成: hidden_dims={hidden_dims}  dropout={dropout}")
+
+    coordinate_evaluations = (
+        coordinate_settings.frequency_masks
+        + coordinate_settings.bo_initial_masks
+        + coordinate_settings.bo_trials
+    )
+    planned_evaluations = (
+        settings.n_trials * len(settings.mask_seeds)
+        + coordinate_evaluations
+        + len(settings.mask_seeds)
+    )
     print(
-        f"[SETUP] 探索MLP: hidden_dims={hidden_dims}  dropout={dropout}  "
-        f"最大epoch={settings.epochs}  patience={settings.early_stopping_patience}"
+        f"[SETUP] 候補評価回数（同一マスクの再利用前）: {planned_evaluations}回 = "
+        f"TPE {settings.n_trials * len(settings.mask_seeds)} + "
+        f"座標 {coordinate_evaluations} + 最終 {len(settings.mask_seeds)}"
     )
+    if joint_tp:
+        shots_per_mask = joint_settings.shots_per_mask()
+        print(
+            f"[SETUP] TP共同学習: 1候補{shots_per_mask}撮影  "
+            f"合計{planned_evaluations * shots_per_mask}撮影"
+        )
 
-    (
-        train_pool,
-        train_labels,
-        validation_pool,
-        validation_labels,
-        test_pool,
-        test_labels,
-    ) = build_feature_data(phase)
-    print("[FLOW] 2/5 TPE代理モデルで入力ピクセル数を探索")
-    _, selected_trial, _ = run_tpe_search(
-        train_pool,
-        train_labels,
-        validation_pool,
-        validation_labels,
-        hidden_dims,
-        dropout,
-        settings,
-    )
+    optical = OpticalSystem()
+    try:
+        if joint_tp:
+            print("[FLOW] 1/5 候補学習用のMNIST分割を準備（保存済みTPは使いません）")
+            (
+                train_dataset,
+                search_index_map,
+                validation_images,
+                validation_labels,
+                test_images,
+                test_labels,
+            ) = build_joint_tp_data(joint_settings)
+            evaluator = JointTpEvaluator(
+                optical,
+                train_dataset,
+                search_index_map,
+                validation_images,
+                validation_labels,
+                test_images,
+                test_labels,
+                hidden_dims,
+                dropout,
+                joint_settings,
+                planned_evaluations=planned_evaluations,
+            )
+        else:
+            print("[FLOW] 1/5 学習済みTPとTMから学習・検証・最終テスト特徴を取得")
+            (
+                train_pool,
+                train_labels,
+                validation_pool,
+                validation_labels,
+                test_pool,
+                test_labels,
+            ) = build_feature_data(phase, optical)
+            evaluator = CachedFeatureEvaluator(
+                train_pool,
+                train_labels,
+                validation_pool,
+                validation_labels,
+                test_pool,
+                test_labels,
+                hidden_dims,
+                dropout,
+                settings,
+            )
+        print(f"[SETUP] 候補の評価方法: {evaluator.describe()}")
 
-    selected_input_nodes = selected_trial.params["input_nodes"]
-    print(f"[FLOW] 3/5 入力数を{selected_input_nodes}に固定して座標をベイズ最適化")
-    coordinate_result = run_coordinate_bayesian_search(
-        selected_input_nodes,
-        train_pool,
-        train_labels,
-        validation_pool,
-        validation_labels,
-        hidden_dims,
-        dropout,
-        settings,
-        coordinate_settings,
-        original_columns,
-    )
-    print("[FLOW] 4/5 探索未使用のMNIST公式テストデータで最終評価")
-    final_evaluation = evaluate_fixed_mask(
-        coordinate_result.columns,
-        train_pool,
-        train_labels,
-        validation_pool,
-        validation_labels,
-        test_pool,
-        test_labels,
-        hidden_dims,
-        dropout,
-        settings,
-    )
+        print("[FLOW] 2/5 TPE代理モデルで入力ピクセル数を探索")
+        _, selected_trial, _ = run_tpe_search(evaluator, settings)
+
+        selected_input_nodes = selected_trial.params["input_nodes"]
+        print(f"[FLOW] 3/5 入力数を{selected_input_nodes}に固定して座標をベイズ最適化")
+        coordinate_result = run_coordinate_bayesian_search(
+            selected_input_nodes,
+            evaluator,
+            coordinate_settings,
+            original_columns,
+        )
+        print("[FLOW] 4/5 探索未使用のMNIST公式テストデータで最終評価")
+        final_evaluation = evaluate_fixed_mask(
+            coordinate_result.columns, evaluator, settings
+        )
+    finally:
+        optical.close()
 
     print(
         f"\n最終テスト精度: {final_evaluation.mean_test_accuracy * 100:.2f}% "
@@ -360,6 +516,7 @@ def main(args, optimization_results_dir):
         dropout,
         coordinate_result.validation_accuracy,
         final_evaluation,
+        evaluator.describe(),
     )
 
 

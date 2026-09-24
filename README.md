@@ -58,6 +58,7 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 | `MLP_INPUT_PIXELS` | MLPへ入力するCCDピクセル数 |
 | `MLP_PIXEL_INDICES` | 固定座標。`None`ならランダム |
 | `CLASSIFIER_*` | MLP構造、Dropout、学習率 |
+| `PIXEL_JOINT_TP` | ピクセル最適化で候補ごとにTPを学習し直すか |
 
 `basic_cspsa.py`の`--mode`と`--pixel-optimization-results`を使うと、`MODE`、
 入力数、座標、MLP構成をその実行だけ自動設定できます。config.py自体は書き換えません。
@@ -231,9 +232,10 @@ uv run python c-SPSA\scripts\optimize_pixels.py c-SPSA\results\<sim実行名>
 テストデータは最終評価だけに使われ、TPE・座標探索には使われません。候補ごとに
 MLPを学習し直しますが、TPは更新しません。
 
-ここでTPを更新しないのは、全ピクセル候補を同じ光学条件で比較するための
-最適化内部処理です。独立したTP固定評価モードや実行コマンドはありません。
-推奨座標を使う本実験では`basic_cspsa.py`を実行し、TPとMLPを再学習します。
+ここでTPを更新しないのは、全ピクセル候補を同じ光学条件で比較するためです。
+候補ごとにTPも学習し直したい場合は、次節の`--joint-tp`を使います。
+いずれの場合も、推奨座標を使う本実験では`basic_cspsa.py`を実行し、
+TPとMLPを最初から再学習します。
 
 出力先：
 
@@ -245,6 +247,85 @@ c-SPSA/results/pixel_optimization_Nslm..._<日時>/
 
 以降の評価・再学習コマンドはこのディレクトリのログから、元TP、入力数、座標、
 MLP構成を自動読取します。座標をconfig.pyへ貼り付ける必要はありません。
+
+## TPを固定しない最適化：--joint-tp
+
+既定の最適化は学習済みTPを固定します。`--joint-tp`を付けると、候補ピクセルごとに
+TPとMLPをc-SPSAで学習し直します。
+
+```powershell
+uv run python c-SPSA\scripts\optimize_pixels.py c-SPSA\results\<sim学習結果> --joint-tp
+```
+
+`config.PIXEL_JOINT_TP = True`にすると既定で有効になります。その状態で1回だけ
+TP固定に戻すには`--no-joint-tp`を付けます。
+
+### 2つのモードの違い
+
+| | 既定（TP固定） | `--joint-tp`（TP非固定） |
+|---|---|---|
+| 候補の評価 | 撮影済み特徴プールの列を抜き出してMLPだけ再学習 | 候補ごとに`basic_cspsa.py`1回分のc-SPSA学習 |
+| 撮影枚数 | 探索全体で1回だけ | 1候補あたり`2 × 訓練枚数 × エポック数 + 検証枚数` |
+| 候補間で共通なもの | TP・クラスタ分割・光学条件のすべて | 初期TPとクラスタ分割のみ |
+| 1候補の所要時間 | 約2秒 | 約5分（既定設定・sim） |
+
+`--joint-tp`でも初期TPは`INITIAL_PHASE_SEED`から生成されるため全候補で同一で、
+クラスタ分割も一致します。候補間の差はマスクと、そのマスクが生む損失を通じた
+c-SPSAの軌跡だけです。`PIXEL_JOINT_TP_MODEL_SEED`がMLP初期化・バッチ順序・
+SPSA摂動符号を固定します。
+
+`--joint-tp`では保存済みの`W_phase_final.pth`を探索に使いません。学習結果からは
+MLP構成（隠れ層・Dropout）と、事前重みを与える元の選択座標だけを読み取ります。
+
+### 専用の探索規模
+
+1候補の計算量が3桁変わるため、探索規模はTP固定時と共有せず
+`PIXEL_JOINT_TP_*`で別に指定します。
+
+| 設定 | 既定値 | 対応するTP固定時の設定 |
+|---|---|---|
+| `PIXEL_JOINT_TP_TRIALS` | 24 | `PIXEL_SEARCH_TRIALS` (200) |
+| `PIXEL_JOINT_TP_MASK_SEEDS` | `(100,)` | `PIXEL_SEARCH_MASK_SEEDS` (3個) |
+| `PIXEL_JOINT_TP_FREQUENCY_MASKS` | 16 | `PIXEL_COORD_FREQUENCY_MASKS` (128) |
+| `PIXEL_JOINT_TP_BO_INITIAL_MASKS` | 8 | `PIXEL_COORD_BO_INITIAL_MASKS` (48) |
+| `PIXEL_JOINT_TP_BO_TRIALS` | 24 | `PIXEL_COORD_BO_TRIALS` (100) |
+| `PIXEL_JOINT_TP_CANDIDATE_POOL_SIZE` | 512 | `PIXEL_COORD_CANDIDATE_POOL_SIZE` (1024) |
+| `PIXEL_JOINT_TP_PROPOSAL_POOL_SIZE` | 1024 | `PIXEL_COORD_PROPOSAL_POOL_SIZE` (1024) |
+
+候補学習そのものの条件は`PIXEL_JOINT_TP_EPOCHS`、
+`PIXEL_JOINT_TP_TRAIN_SIZE_PER_CLASS`、`PIXEL_JOINT_TP_VALIDATION_SIZE_PER_CLASS`、
+`PIXEL_JOINT_TP_TEST_SIZE_PER_CLASS`、`PIXEL_JOINT_TP_BATCH_SIZE`で決めます。
+
+候補評価回数は既定で`24×1 + (16+8+24) + 1 = 73回`です。TP固定時の既定値
+（879回）をそのまま使うと、1候補5分として約3日かかります。実行開始時に
+候補評価回数・1候補あたりの撮影枚数・合計撮影枚数がログに出るので、
+本実行前に必ず確認してください。探索中は`[COORD]`と`[TPE]`の各行末に
+`[12/73 平均284s 残り4.7h]`の形で進捗と残り時間の見積もりが表示されます。
+
+### データの分け方
+
+候補学習は毎エポック訓練データを引き直すため、「学習に使われうる画像」と
+検証画像が重ならないよう、MNIST訓練データの各クラス末尾
+`PIXEL_JOINT_TP_VALIDATION_SIZE_PER_CLASS`枚を検証用に取り置き、
+残りを学習の母集団としています。最終テストにはMNIST公式テストデータを使い、
+探索中は参照しません。
+
+### 注意点
+
+`--joint-tp`では候補の評価値にc-SPSAの学習ばらつきがそのまま乗ります。
+`pixel_comparison_real_and_simulation.xlsx`では、初期TPシード・クラスタ分割・
+座標をすべて同一にしたsim5回でもテスト精度の標本標準偏差が0.57ポイントあり、
+これは最適化座標とランダム座標の差（sim で1.02ポイント）と同じオーダーです。
+
+多数の候補から最高検証精度を選ぶと、良い座標ではなく、たまたま学習が
+うまくいった候補を拾う可能性があります。候補数を増やす前に、
+`PIXEL_JOINT_TP_MASK_SEEDS`を複数にして候補ごとの平均を取り、
+`PIXEL_JOINT_TP_VALIDATION_SIZE_PER_CLASS`を増やして検証精度の揺れを
+小さくしてください。どちらも評価回数に比例して時間が増えます。
+
+また、探索が推奨する入力数はクラス数以上に制限されます。`basic_cspsa.py`が
+クラス数未満の入力数を扱えないためで、`PIXEL_SEARCH_MIN_INPUT_NODES`が
+それより小さい場合は自動で引き上げ、ログに記録します。
 
 ## 座標最適化の精度を高める
 
