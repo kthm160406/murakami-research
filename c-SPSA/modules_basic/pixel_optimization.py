@@ -68,7 +68,8 @@ class PixelSearchSettings:
 
         Args:
             joint_tp (bool): ``True`` なら候補ごとにTPを学習し直す前提で、
-                試行数とマスクシードを ``PIXEL_JOINT_TP_*`` の値に置き換える。
+                試行数・マスクシード・目標精度を ``PIXEL_JOINT_TP_*`` の値に
+                置き換える。
                 1候補あたりの計算量が3桁変わるため、TP固定時と探索規模を
                 共有しない。``epochs`` や ``batch_size`` はMLPだけを学習する
                 経路の設定であり、TP共同学習モードでは
@@ -77,14 +78,16 @@ class PixelSearchSettings:
         """
         n_trials = config.PIXEL_SEARCH_TRIALS
         mask_seeds = tuple(config.PIXEL_SEARCH_MASK_SEEDS)
+        accuracy_threshold = config.PIXEL_SEARCH_ACCURACY_THRESHOLD
         if joint_tp:
             n_trials = config.PIXEL_JOINT_TP_TRIALS
             mask_seeds = tuple(config.PIXEL_JOINT_TP_MASK_SEEDS)
+            accuracy_threshold = config.PIXEL_JOINT_TP_ACCURACY_THRESHOLD
         return cls(
             min_input_nodes=config.PIXEL_SEARCH_MIN_INPUT_NODES,
             max_input_nodes=config.PIXEL_SEARCH_MAX_INPUT_NODES,
             n_trials=n_trials,
-            accuracy_threshold=config.PIXEL_SEARCH_ACCURACY_THRESHOLD,
+            accuracy_threshold=accuracy_threshold,
             mask_seeds=mask_seeds,
             epochs=config.PIXEL_SEARCH_EPOCHS,
             early_stopping_patience=config.PIXEL_SEARCH_EARLY_STOPPING_PATIENCE,

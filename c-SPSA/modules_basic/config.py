@@ -318,10 +318,10 @@ PIXEL_COORD_MODEL_SEED = 4242
 PIXEL_JOINT_TP = False
 
 #: 候補1つあたりのc-SPSA学習エポック数。
-PIXEL_JOINT_TP_EPOCHS = EPOCHS
+PIXEL_JOINT_TP_EPOCHS = 3
 
 #: 候補学習に使う1クラスあたりの訓練枚数。毎エポック再サンプリングされる。
-PIXEL_JOINT_TP_TRAIN_SIZE_PER_CLASS = TRAIN_SIZE_PER_CLASS
+PIXEL_JOINT_TP_TRAIN_SIZE_PER_CLASS = 150
 
 #: 候補の良否を決める1クラスあたりの検証枚数。MNIST訓練データのうち、
 #: 候補学習に使わない範囲から取る。
@@ -334,6 +334,15 @@ PIXEL_JOINT_TP_TEST_SIZE_PER_CLASS = 100
 #: 候補学習のミニバッチサイズ。
 PIXEL_JOINT_TP_BATCH_SIZE = BATCH_SIZE
 
+#: 入力数探索で要求する平均検証精度。
+#:
+#: :data:`PIXEL_SEARCH_ACCURACY_THRESHOLD` と分けているのは、到達可能な精度が
+#: 評価方法でまったく違うため。TP固定時は撮影済み特徴に対してMLPだけを
+#: 最大100epoch学習するのに対し、TP共同学習モードでは光学位相ごと
+#: :data:`PIXEL_JOINT_TP_EPOCHS` 回だけ学習する。届かない値を設定すると
+#: 全試行がペナルティ値になり、TPEが入力数を絞れなくなる。
+PIXEL_JOINT_TP_ACCURACY_THRESHOLD = 0.90
+
 #: 検証・テスト撮影を分割するバッチサイズ。大きいほど速いがメモリを使う。
 PIXEL_JOINT_TP_EVAL_BATCH_SIZE = 200
 
@@ -344,30 +353,31 @@ PIXEL_JOINT_TP_MODEL_SEED = PIXEL_COORD_MODEL_SEED
 
 # --- 探索規模（TP固定時より大幅に小さくする） -----------------
 #
-# TP固定時の既定値をそのまま使うと候補評価が879回になり、1候補5分として
-# 約3日かかる。TP共同学習モードでは専用の規模をここで指定する。
+# TP固定時の既定値をそのまま使うと候補評価が879回になり、1候補あたりの
+# 撮影枚数から見て数日かかる。TP共同学習モードでは専用の規模をここで指定する。
 # 候補評価回数 = TRIALS × len(MASK_SEEDS)
 #              + FREQUENCY_MASKS + BO_INITIAL_MASKS + BO_TRIALS
 #              + len(MASK_SEEDS)
-# 既定値では 24 + 48 + 1 = 73回。
+# 既定値では 40 + 184 + 1 = 225回。上の軽量な学習条件（3epoch・600枚）と
+# 組み合わせて、1候補4000撮影・225候補で約5時間を想定している。
 
 #: 入力数TPEの試行数。
-PIXEL_JOINT_TP_TRIALS = 24
+PIXEL_JOINT_TP_TRIALS = 40
 
 #: TPE 1試行あたりのマスク乱数シード。要素数がそのまま評価回数の倍率になる。
 PIXEL_JOINT_TP_MASK_SEEDS = (100, )
 
 #: 座標の事前情報を作る一様ランダムマスク数。
-PIXEL_JOINT_TP_FREQUENCY_MASKS = 16
+PIXEL_JOINT_TP_FREQUENCY_MASKS = 96
 
 #: 頻度事前から絞る候補座標数。
-PIXEL_JOINT_TP_CANDIDATE_POOL_SIZE = 512
+PIXEL_JOINT_TP_CANDIDATE_POOL_SIZE = 1024
 
 #: 代理モデルを作る前に評価する初期マスク数。
-PIXEL_JOINT_TP_BO_INITIAL_MASKS = 8
+PIXEL_JOINT_TP_BO_INITIAL_MASKS = 24
 
 #: BayesianRidge代理モデルとUCBによる逐次提案回数。
-PIXEL_JOINT_TP_BO_TRIALS = 24
+PIXEL_JOINT_TP_BO_TRIALS = 64
 
 #: 1回のBO反復で生成する未評価候補マスク数。光学撮影は増えない。
 PIXEL_JOINT_TP_PROPOSAL_POOL_SIZE = 1024

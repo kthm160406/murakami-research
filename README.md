@@ -267,7 +267,7 @@ TP固定に戻すには`--no-joint-tp`を付けます。
 | 候補の評価 | 撮影済み特徴プールの列を抜き出してMLPだけ再学習 | 候補ごとに`basic_cspsa.py`1回分のc-SPSA学習 |
 | 撮影枚数 | 探索全体で1回だけ | 1候補あたり`2 × 訓練枚数 × エポック数 + 検証枚数` |
 | 候補間で共通なもの | TP・クラスタ分割・光学条件のすべて | 初期TPとクラスタ分割のみ |
-| 1候補の所要時間 | 約2秒 | 約5分（既定設定・sim） |
+| 1候補の所要時間 | 約2秒 | 約1.2分（既定設定・sim・CPU実測） |
 
 `--joint-tp`でも初期TPは`INITIAL_PHASE_SEED`から生成されるため全候補で同一で、
 クラスタ分割も一致します。候補間の差はマスクと、そのマスクが生む損失を通じた
@@ -284,23 +284,67 @@ MLP構成（隠れ層・Dropout）と、事前重みを与える元の選択座�
 
 | 設定 | 既定値 | 対応するTP固定時の設定 |
 |---|---|---|
-| `PIXEL_JOINT_TP_TRIALS` | 24 | `PIXEL_SEARCH_TRIALS` (200) |
+| `PIXEL_JOINT_TP_TRIALS` | 40 | `PIXEL_SEARCH_TRIALS` (200) |
 | `PIXEL_JOINT_TP_MASK_SEEDS` | `(100,)` | `PIXEL_SEARCH_MASK_SEEDS` (3個) |
-| `PIXEL_JOINT_TP_FREQUENCY_MASKS` | 16 | `PIXEL_COORD_FREQUENCY_MASKS` (128) |
-| `PIXEL_JOINT_TP_BO_INITIAL_MASKS` | 8 | `PIXEL_COORD_BO_INITIAL_MASKS` (48) |
-| `PIXEL_JOINT_TP_BO_TRIALS` | 24 | `PIXEL_COORD_BO_TRIALS` (100) |
-| `PIXEL_JOINT_TP_CANDIDATE_POOL_SIZE` | 512 | `PIXEL_COORD_CANDIDATE_POOL_SIZE` (1024) |
+| `PIXEL_JOINT_TP_FREQUENCY_MASKS` | 96 | `PIXEL_COORD_FREQUENCY_MASKS` (128) |
+| `PIXEL_JOINT_TP_BO_INITIAL_MASKS` | 24 | `PIXEL_COORD_BO_INITIAL_MASKS` (48) |
+| `PIXEL_JOINT_TP_BO_TRIALS` | 64 | `PIXEL_COORD_BO_TRIALS` (100) |
+| `PIXEL_JOINT_TP_CANDIDATE_POOL_SIZE` | 1024 | `PIXEL_COORD_CANDIDATE_POOL_SIZE` (1024) |
 | `PIXEL_JOINT_TP_PROPOSAL_POOL_SIZE` | 1024 | `PIXEL_COORD_PROPOSAL_POOL_SIZE` (1024) |
 
-候補学習そのものの条件は`PIXEL_JOINT_TP_EPOCHS`、
-`PIXEL_JOINT_TP_TRAIN_SIZE_PER_CLASS`、`PIXEL_JOINT_TP_VALIDATION_SIZE_PER_CLASS`、
-`PIXEL_JOINT_TP_TEST_SIZE_PER_CLASS`、`PIXEL_JOINT_TP_BATCH_SIZE`で決めます。
+候補学習そのものの条件は次で決めます。1候補の計算量を下げて候補数を稼ぐため、
+通常学習（5エポック・300枚/クラス）より軽くしてあります。座標探索で必要なのは
+候補の順位であり、絶対精度は最終的に`basic_cspsa.py`で測り直すためです。
 
-候補評価回数は既定で`24×1 + (16+8+24) + 1 = 73回`です。TP固定時の既定値
-（879回）をそのまま使うと、1候補5分として約3日かかります。実行開始時に
-候補評価回数・1候補あたりの撮影枚数・合計撮影枚数がログに出るので、
-本実行前に必ず確認してください。探索中は`[COORD]`と`[TPE]`の各行末に
-`[12/73 平均284s 残り4.7h]`の形で進捗と残り時間の見積もりが表示されます。
+| 設定 | 既定値 | 通常学習の対応値 |
+|---|---|---|
+| `PIXEL_JOINT_TP_EPOCHS` | 3 | `EPOCHS` (5) |
+| `PIXEL_JOINT_TP_TRAIN_SIZE_PER_CLASS` | 150 | `TRAIN_SIZE_PER_CLASS` (300) |
+| `PIXEL_JOINT_TP_VALIDATION_SIZE_PER_CLASS` | 100 | — |
+| `PIXEL_JOINT_TP_TEST_SIZE_PER_CLASS` | 100 | `TEST_SIZE_PER_CLASS` (300) |
+| `PIXEL_JOINT_TP_BATCH_SIZE` | `BATCH_SIZE` (16) | `BATCH_SIZE` (16) |
+| `PIXEL_JOINT_TP_ACCURACY_THRESHOLD` | 0.90 | `PIXEL_SEARCH_ACCURACY_THRESHOLD` (0.95) |
+
+目標精度を分けているのは、到達できる精度が評価方法で違うためです。TP固定時は
+撮影済み特徴に対してMLPだけを最大100エポック学習しますが、`--joint-tp`では
+光学位相ごと`PIXEL_JOINT_TP_EPOCHS`回しか学習しません。届かない値にすると
+全試行がペナルティ値になり、TPEが入力数を絞れなくなります。
+
+候補評価回数は既定で`40×1 + (96+24+64) + 1 = 225回`、1候補
+`2×600×3 + 400 = 4,000`撮影です。実行開始時に候補評価回数・1候補あたりの
+撮影枚数・合計撮影枚数がログに出るので、本実行前に必ず確認してください。
+探索中は`[COORD]`と`[TPE]`の各行末に`[12/225 平均72s 残り4.3h]`の形で
+進捗と残り時間の見積もりが表示されます。
+
+### 実測値と時間の見積もり
+
+SLM=CCD=128px・4クラス・実測TM・CPU（16スレッド）で測定した値です。
+
+```text
+1候補 = 2 × 訓練枚数 × エポック数 + 検証枚数 [撮影]
+1撮影 ≈ 18 ms
+```
+
+既定設定では1候補4,000撮影・約72秒、225候補で**約4.5時間**です。
+エポック数は所要時間にほぼ比例します。
+
+| エポック | 訓練150枚/クラス | 訓練300枚/クラス |
+|---|---|---|
+| 3（既定） | 4.5時間 | 8.6時間 |
+| 5 | 7.2時間 | 14.0時間 |
+| 10 | 14.0時間 | 1.1日 |
+| 20 | 1.1日 | 2.3日 |
+
+同じ条件でランダムマスクを評価したときの検証精度は次のとおりでした。
+`PIXEL_JOINT_TP_ACCURACY_THRESHOLD`はこの曲線から決めます。
+
+| `N_in` | 120 | 72 | 24 | 8 |
+|---|---|---|---|---|
+| 検証精度 | 92.25% | 93.00% | 81.00% | 75.75% |
+
+3エポックでも入力数による差ははっきり出ており、72画素付近で飽和します。
+到達できるのは93%程度なので、TP固定時の`PIXEL_SEARCH_ACCURACY_THRESHOLD = 0.95`
+をそのまま使うと全試行がペナルティ値になります。
 
 ### データの分け方
 

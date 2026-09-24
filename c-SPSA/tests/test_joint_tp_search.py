@@ -125,6 +125,7 @@ def patched_sim_config(results_root: Path, tm_dir: Path):
         "PIXEL_JOINT_TP_BATCH_SIZE": 4,
         "PIXEL_JOINT_TP_EVAL_BATCH_SIZE": 4,
         "PIXEL_JOINT_TP_MODEL_SEED": 4242,
+        "PIXEL_JOINT_TP_ACCURACY_THRESHOLD": 0.0,
         "PIXEL_JOINT_TP_TRIALS": 2,
         "PIXEL_JOINT_TP_MASK_SEEDS": (100, ),
         "PIXEL_JOINT_TP_FREQUENCY_MASKS": 2,
