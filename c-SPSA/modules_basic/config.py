@@ -318,7 +318,7 @@ PIXEL_COORD_MODEL_SEED = 4242
 PIXEL_JOINT_TP = False
 
 #: 候補1つあたりのc-SPSA学習エポック数。
-PIXEL_JOINT_TP_EPOCHS = 3
+PIXEL_JOINT_TP_EPOCHS = 5
 
 #: 候補学習に使う1クラスあたりの訓練枚数。毎エポック再サンプリングされる。
 PIXEL_JOINT_TP_TRAIN_SIZE_PER_CLASS = 150
@@ -358,8 +358,9 @@ PIXEL_JOINT_TP_MODEL_SEED = PIXEL_COORD_MODEL_SEED
 # 候補評価回数 = TRIALS × len(MASK_SEEDS)
 #              + FREQUENCY_MASKS + BO_INITIAL_MASKS + BO_TRIALS
 #              + len(MASK_SEEDS)
-# 既定値では 40 + 184 + 1 = 225回。上の軽量な学習条件（3epoch・600枚）と
-# 組み合わせて、1候補4000撮影・225候補で約5時間を想定している。
+# 既定値では 40 + 184 + 1 = 225回。上の学習条件（5epoch・600枚）と
+# 組み合わせて、1候補6400撮影・225候補で約7時間を想定している
+# （CPU 16スレッドでの実測 18ms/撮影 に基づく）。
 
 #: 入力数TPEの試行数。
 PIXEL_JOINT_TP_TRIALS = 40
