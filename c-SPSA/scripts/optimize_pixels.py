@@ -13,10 +13,13 @@ Optuna TPEで探索する。入力数の決定後は、頻度事前とBayesianRi
 TPの扱い
 --------
 既定では保存済みTPを固定し、一度だけ撮影した全CCD画素の特徴プールから候補を
-評価する。``--joint-tp`` を付けると、候補ごとにTPとMLPをc-SPSAで学習し直す。
-初期TPは ``config.INITIAL_PHASE_SEED`` から生成されるため全候補で共通になり、
-クラスタ分割も一致する。``--joint-tp`` では保存済みの ``W_phase_final.pth`` は
-探索に使わず、MLP構成と元の選択座標だけを学習結果から読み取る。
+評価する。この場合は ``basic_cspsa.py`` のsim結果ディレクトリが必要になる。
+
+``--joint-tp`` を付けると、候補ごとにTPとMLPをc-SPSAで学習し直す。初期TPは
+``config.INITIAL_PHASE_SEED`` から生成されるため全候補で共通になり、クラスタ
+分割も一致する。このモードは過去の実行結果に一切依存せず、読み込むのは
+透過行列とMNISTだけで、MLP構成は ``config.py`` から取る。結果ディレクトリを
+引数に渡しても使用しない。
 
 1候補あたりの撮影枚数が ``2 × 訓練枚数 × エポック数 + 検証枚数`` になるため、
 探索規模は ``config.PIXEL_JOINT_TP_*`` の専用設定で別に指定する。
@@ -62,7 +65,10 @@ def parse_args():
         "run_dir",
         nargs="?",
         type=Path,
-        help="basic_cspsa.py のsim結果ディレクトリ（省略時は最新）",
+        help=(
+            "basic_cspsa.py のsim結果ディレクトリ（省略時は最新）。"
+            "--joint-tp では使用しません"
+        ),
     )
     parser.add_argument(
         "--joint-tp",
@@ -337,37 +343,56 @@ def main(args, optimization_results_dir):
         )
 
     joint_tp = config.PIXEL_JOINT_TP if args.joint_tp is None else args.joint_tp
-
-    run_dir = find_run_dir(args.run_dir)
-    print(f"[SETUP] 使用する学習結果: {run_dir}")
     print(f"[SETUP] 最適化結果保存先: {optimization_results_dir}")
-    checkpoint = torch.load(
-        run_dir / "classifier_final.pth", map_location="cpu", weights_only=False
-    )
-    phase = torch.load(
-        run_dir / "W_phase_final.pth", map_location=config.DEVICE, weights_only=True
-    )
 
-    source_mode = checkpoint.get("mode", run_dir.name.split("_", maxsplit=1)[0])
-    if source_mode != "sim":
-        raise RuntimeError(f"simモードの学習結果を指定してください: {run_dir}")
-    if tuple(phase.shape) != (config.SLM_SIZE, config.SLM_SIZE):
-        raise ValueError(
-            f"位相形状{tuple(phase.shape)}と SLM_SIZE={config.SLM_SIZE} が一致しません"
+    if joint_tp:
+        # 候補ごとにTPを学習し直すため、過去の実行結果には一切依存しない。
+        # 読み込むのは透過行列とMNISTだけで、MLP構成はconfig.pyから取る。
+        if args.run_dir is not None:
+            print(
+                f"[SETUP] --joint-tp では学習結果を使わないため、指定された"
+                f"{args.run_dir} は無視します"
+            )
+        run_dir = None
+        hidden_dims = tuple(config.CLASSIFIER_HIDDEN_DIMS)
+        dropout = float(config.CLASSIFIER_DROPOUT)
+        # 座標の候補プールへ優先的に入れる座標は持たない。過去の実行で
+        # 乱数により選ばれた座標を入れると、TP依存の代わりにその乱数への
+        # 依存を持ち込むことになる。
+        original_columns = ()
+        print("[SETUP] 入力ファイル: 透過行列とMNISTのみ（学習結果は使用しません）")
+    else:
+        run_dir = find_run_dir(args.run_dir)
+        print(f"[SETUP] 使用する学習結果: {run_dir}")
+        checkpoint = torch.load(
+            run_dir / "classifier_final.pth", map_location="cpu", weights_only=False
         )
-    if checkpoint.get("model_type") != "MLPClassifier":
-        raise ValueError(f"未対応の分類器です: {checkpoint.get('model_type')}")
-    if checkpoint.get("num_classes") != config.NUM_CLASSES:
-        raise ValueError("チェックポイントと config.NUM_CLASSES が一致しません")
+        phase = torch.load(
+            run_dir / "W_phase_final.pth", map_location=config.DEVICE,
+            weights_only=True,
+        )
+
+        source_mode = checkpoint.get("mode", run_dir.name.split("_", maxsplit=1)[0])
+        if source_mode != "sim":
+            raise RuntimeError(f"simモードの学習結果を指定してください: {run_dir}")
+        if tuple(phase.shape) != (config.SLM_SIZE, config.SLM_SIZE):
+            raise ValueError(
+                f"位相形状{tuple(phase.shape)}と SLM_SIZE={config.SLM_SIZE} が一致しません"
+            )
+        if checkpoint.get("model_type") != "MLPClassifier":
+            raise ValueError(f"未対応の分類器です: {checkpoint.get('model_type')}")
+        if checkpoint.get("num_classes") != config.NUM_CLASSES:
+            raise ValueError("チェックポイントと config.NUM_CLASSES が一致しません")
+
+        hidden_dims = tuple(checkpoint["hidden_dims"])
+        dropout = float(checkpoint["dropout"])
+        original_columns = torch.cat([
+            torch.as_tensor(pixels, dtype=torch.long)
+            for pixels in checkpoint["class_pixels"]
+        ]).unique()
 
     settings = PixelSearchSettings.from_config(joint_tp=joint_tp)
     coordinate_settings = CoordinateSearchSettings.from_config(joint_tp=joint_tp)
-    hidden_dims = tuple(checkpoint["hidden_dims"])
-    dropout = float(checkpoint["dropout"])
-    original_columns = torch.cat([
-        torch.as_tensor(pixels, dtype=torch.long)
-        for pixels in checkpoint["class_pixels"]
-    ]).unique()
 
     joint_settings = None
     if joint_tp:
@@ -386,14 +411,6 @@ def main(args, optimization_results_dir):
                 settings, min_input_nodes=config.NUM_CLASSES
             )
 
-        # 保存済みTPは探索に使わないが、初期TPが違うと本実験と前提がずれる。
-        source_phase_seed = checkpoint.get("initial_phase_seed")
-        if source_phase_seed != config.INITIAL_PHASE_SEED:
-            print(
-                f"[WARN] 学習結果の初期TPシード({source_phase_seed})と"
-                f"config.INITIAL_PHASE_SEED({config.INITIAL_PHASE_SEED})が異なります。"
-                "候補学習はconfigの値で初期化されます"
-            )
 
     settings.validate(config.CCD_SIZE ** 2)
     print(
@@ -531,7 +548,7 @@ def main(args, optimization_results_dir):
     print("[FLOW] 5/5 config.py設定ガイドを保存")
     write_recommended_config(
         optimization_results_dir,
-        run_dir,
+        run_dir if run_dir is not None else "なし（透過行列とconfig.pyのみ）",
         selected_input_nodes,
         flat_indices,
         coordinates,

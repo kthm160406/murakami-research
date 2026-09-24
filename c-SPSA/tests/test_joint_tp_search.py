@@ -133,7 +133,6 @@ def patched_sim_config(results_root: Path, tm_dir: Path):
         "PIXEL_JOINT_TP_BO_INITIAL_MASKS": 2,
         "PIXEL_JOINT_TP_BO_TRIALS": 1,
         "PIXEL_JOINT_TP_PROPOSAL_POOL_SIZE": 8,
-        "PIXEL_JOINT_TP_ORIGINAL_PRIOR_WEIGHT": 1.0,
     }
     with ExitStack() as stack:
         for name, value in values.items():
@@ -275,26 +274,6 @@ class JointTpEvaluatorTest(unittest.TestCase):
                 )
                 self.assertEqual(len(validation_images), len(validation_labels))
 
-    def test_original_prior_weight_is_neutral_in_joint_mode(self):
-        """TP非固定では元の座標を優遇しない。
-
-        TP固定時に元座標を優遇するのは、学習済みTPがその座標を使って
-        学習されているため。候補ごとにTPを学習し直す場合はその根拠がなく、
-        優遇すると「ある1回の実行で引かれた乱数」への依存が入る。
-        """
-        from modules_basic.coordinate_optimization import CoordinateSearchSettings
-
-        with TemporaryDirectory() as temporary_dir:
-            root = Path(temporary_dir)
-            with patched_sim_config(root / "results", root / "tm"):
-                with mock.patch.object(
-                    config, "PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT", 1.5
-                ):
-                    joint = CoordinateSearchSettings.from_config(joint_tp=True)
-                    fixed = CoordinateSearchSettings.from_config(joint_tp=False)
-                self.assertEqual(joint.original_prior_weight, 1.0)
-                self.assertEqual(fixed.original_prior_weight, 1.5)
-
     def test_initial_phase_seed_must_be_fixed(self):
         """INITIAL_PHASE_SEEDがNoneならTP共同学習モードを拒否する。"""
         with TemporaryDirectory() as temporary_dir:
@@ -346,6 +325,28 @@ class OptimizePixelsFlowTest(unittest.TestCase):
         self.assertEqual(len(set(indices)), input_nodes)
         self.assertTrue(all(0 <= index < SLM_SIZE ** 2 for index in indices))
         return input_nodes
+
+    def test_joint_tp_needs_no_previous_run(self):
+        """TP非固定では過去の学習結果なしで完走する。
+
+        候補ごとにTPを学習し直すので、保存済みTPもMLP重みも使わない。
+        MLP構成はconfig.pyから取り、座標の候補プールへ先に入れる座標も持たない。
+        """
+        with TemporaryDirectory() as temporary_dir:
+            root = Path(temporary_dir)
+            results_root = root / "results"
+            with patched_sim_config(results_root, root / "tm"):
+                (root / "tm").mkdir(parents=True)
+                results_root.mkdir(parents=True, exist_ok=True)
+                optimization_dir = optimize_pixels.create_optimization_results_dir()
+                # run_dir を渡さない（結果ディレクトリも存在しない）
+                args = SimpleNamespace(run_dir=None, joint_tp=True)
+                optimize_pixels.main(args, optimization_dir)
+                report = (optimization_dir / "recommended_config.txt").read_text(
+                    encoding="utf-8"
+                )
+        self._assert_report_is_usable(report, "TP非固定")
+        self.assertIn("なし（透過行列とconfig.pyのみ）", report)
 
     def test_joint_tp_search_completes_and_writes_usable_recommendation(self):
         """TP非固定モードが最後まで通り、推奨座標を保存する。"""

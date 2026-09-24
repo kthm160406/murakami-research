@@ -254,7 +254,7 @@ MLP構成を自動読取します。座標をconfig.pyへ貼り付ける必要�
 TPとMLPをc-SPSAで学習し直します。
 
 ```powershell
-uv run python c-SPSA\scripts\optimize_pixels.py c-SPSA\results\<sim学習結果> --joint-tp
+uv run python c-SPSA\scripts\optimize_pixels.py --joint-tp
 ```
 
 `config.PIXEL_JOINT_TP = True`にすると既定で有効になります。その状態で1回だけ
@@ -274,24 +274,25 @@ TP固定に戻すには`--no-joint-tp`を付けます。
 c-SPSAの軌跡だけです。`PIXEL_JOINT_TP_MODEL_SEED`がMLP初期化・バッチ順序・
 SPSA摂動符号を固定します。
 
-`--joint-tp`では保存済みの`W_phase_final.pth`を探索に使いません。学習結果から
-読み取るのは次の3つだけです。
+### 入力ファイル
 
-| 読む値 | 用途 |
+`--joint-tp`は**過去の実行結果に一切依存しません**。読み込むのは次の2つだけで、
+MLP構成は`config.py`の`CLASSIFIER_HIDDEN_DIMS`・`CLASSIFIER_DROPOUT`から取ります。
+
+| 入力 | 場所 |
 |---|---|
-| `hidden_dims` | 候補ごとに作るMLPの隠れ層 |
-| `dropout` | 同上 |
-| `class_pixels` | 座標探索の候補プールに優先的に入れる |
+| 実測透過行列 | `c-SPSA/data/TM/real_TM_*.npy`、`imag_TM_*.npy` |
+| MNIST | `c-SPSA/data/MNIST/`（自動取得） |
 
-残りは検証にのみ使います（`mode`がsimであること、`num_classes`の一致、
-`W_phase_final.pth`の形状、`initial_phase_seed`がconfigと一致するか）。
-学習済みTPとMLP重みの中身は使いません。
+結果ディレクトリを引数に渡しても使用せず、その旨をログに出します。TP固定時は
+`W_phase_final.pth`と`classifier_final.pth`が必要なので、この点が大きく違います。
 
-元の座標への事前重みは`--joint-tp`では`1.0`（中立）にしています。TP固定時に
-`PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT = 1.5`と優遇するのは、学習済みTPがまさに
-その座標を使って学習されており、TPがその座標に適応しているためです。候補ごとに
-TPを学習し直す場合はその根拠が成り立たず、元の座標が乱数で選ばれていた場合は
-「ある1回の実行で引かれた乱数」への依存を持ち込むことになります。
+座標探索の候補プールへ優先的に入れる座標も持ちません。TP固定時は
+`PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT`で元の学習座標を優遇しますが、これは
+学習済みTPがまさにその座標を使って学習されており、TPがその座標に適応して
+いることが根拠です。候補ごとにTPを学習し直す場合はその根拠が成り立たず、
+元の座標が乱数で選ばれていた場合は「ある1回の実行で引かれた乱数」への依存を
+持ち込むことになります。
 
 ### 専用の探索規模
 
@@ -307,7 +308,6 @@ TPを学習し直す場合はその根拠が成り立たず、元の座標が乱
 | `PIXEL_JOINT_TP_BO_TRIALS` | 64 | `PIXEL_COORD_BO_TRIALS` (100) |
 | `PIXEL_JOINT_TP_CANDIDATE_POOL_SIZE` | 1024 | `PIXEL_COORD_CANDIDATE_POOL_SIZE` (1024) |
 | `PIXEL_JOINT_TP_PROPOSAL_POOL_SIZE` | 1024 | `PIXEL_COORD_PROPOSAL_POOL_SIZE` (1024) |
-| `PIXEL_JOINT_TP_ORIGINAL_PRIOR_WEIGHT` | 1.0 | `PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT` (1.5) |
 
 候補学習そのものの条件は次で決めます。1候補の計算量を下げて候補数を稼ぐため、
 通常学習（5エポック・300枚/クラス）より軽くしてあります。座標探索で必要なのは
