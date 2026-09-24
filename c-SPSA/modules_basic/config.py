@@ -341,7 +341,7 @@ PIXEL_JOINT_TP_BATCH_SIZE = BATCH_SIZE
 #: 最大100epoch学習するのに対し、TP共同学習モードでは光学位相ごと
 #: :data:`PIXEL_JOINT_TP_EPOCHS` 回だけ学習する。届かない値を設定すると
 #: 全試行がペナルティ値になり、TPEが入力数を絞れなくなる。
-PIXEL_JOINT_TP_ACCURACY_THRESHOLD = 0.90
+PIXEL_JOINT_TP_ACCURACY_THRESHOLD = 0.93
 
 #: 検証・テスト撮影を分割するバッチサイズ。大きいほど速いがメモリを使う。
 PIXEL_JOINT_TP_EVAL_BATCH_SIZE = 200
@@ -382,6 +382,16 @@ PIXEL_JOINT_TP_BO_TRIALS = 64
 
 #: 1回のBO反復で生成する未評価候補マスク数。光学撮影は増えない。
 PIXEL_JOINT_TP_PROPOSAL_POOL_SIZE = 1024
+
+#: 通常学習時の選択座標へ与える事前重み倍率。
+#:
+#: TP固定時に :data:`PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT` を1より大きくするのは、
+#: 学習済みTPがまさにその座標を使って学習されており、TPがその座標に適応して
+#: いるため。TP共同学習モードでは候補ごとにTPを学習し直すので、その根拠が
+#: 成り立たない。元の座標が乱数で選ばれていた場合、優遇するとTP依存の代わりに
+#: 「ある1回の実行で引かれた乱数」への依存を持ち込むことになる。
+#: そのため既定では中立（``1.0``）にしている。
+PIXEL_JOINT_TP_ORIGINAL_PRIOR_WEIGHT = 1.0
 
 # ============================================================
 # 入出力ディレクトリ

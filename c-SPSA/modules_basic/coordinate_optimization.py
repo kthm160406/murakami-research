@@ -40,15 +40,17 @@ class CoordinateSearchSettings:
 
         Args:
             joint_tp (bool): ``True`` なら候補ごとにTPを学習し直す前提で、
-                評価回数に直結する設定を ``PIXEL_JOINT_TP_*`` の値へ置き換える。
-                獲得関数や事前分布の形（``UCB_BETA``、``PRIOR_MIX`` など）は
-                計算量に影響しないためTP固定時と共有する。
+                評価回数に直結する設定と、元の座標への事前重みを
+                ``PIXEL_JOINT_TP_*`` の値へ置き換える。獲得関数や事前分布の形
+                （``UCB_BETA``、``PRIOR_MIX`` など）は計算量に影響せず、
+                TP固定かどうかで意味も変わらないため共有する。
         """
         frequency_masks = config.PIXEL_COORD_FREQUENCY_MASKS
         candidate_pool_size = config.PIXEL_COORD_CANDIDATE_POOL_SIZE
         bo_initial_masks = config.PIXEL_COORD_BO_INITIAL_MASKS
         bo_trials = config.PIXEL_COORD_BO_TRIALS
         proposal_pool_size = config.PIXEL_COORD_PROPOSAL_POOL_SIZE
+        original_prior_weight = config.PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT
         model_seed = config.PIXEL_COORD_MODEL_SEED
         if joint_tp:
             frequency_masks = config.PIXEL_JOINT_TP_FREQUENCY_MASKS
@@ -56,6 +58,7 @@ class CoordinateSearchSettings:
             bo_initial_masks = config.PIXEL_JOINT_TP_BO_INITIAL_MASKS
             bo_trials = config.PIXEL_JOINT_TP_BO_TRIALS
             proposal_pool_size = config.PIXEL_JOINT_TP_PROPOSAL_POOL_SIZE
+            original_prior_weight = config.PIXEL_JOINT_TP_ORIGINAL_PRIOR_WEIGHT
             model_seed = config.PIXEL_JOINT_TP_MODEL_SEED
         return cls(
             frequency_masks=frequency_masks,
@@ -66,7 +69,7 @@ class CoordinateSearchSettings:
             ucb_beta=config.PIXEL_COORD_UCB_BETA,
             proposal_pool_size=proposal_pool_size,
             prior_mix=config.PIXEL_COORD_PRIOR_MIX,
-            original_prior_weight=config.PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT,
+            original_prior_weight=original_prior_weight,
             random_seed=config.PIXEL_COORD_RANDOM_SEED,
             model_seed=model_seed,
         )
