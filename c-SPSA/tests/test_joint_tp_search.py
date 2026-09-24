@@ -285,11 +285,14 @@ class JointTpEvaluatorTest(unittest.TestCase):
 
 
 class OptimizePixelsFlowTest(unittest.TestCase):
-    def _run(self, joint_tp):
+    def _run(self, joint_tp, **overrides):
         with TemporaryDirectory() as temporary_dir:
             root = Path(temporary_dir)
             results_root = root / "results"
-            with patched_sim_config(results_root, root / "tm"):
+            with ExitStack() as stack:
+                stack.enter_context(patched_sim_config(results_root, root / "tm"))
+                for name, value in overrides.items():
+                    stack.enter_context(mock.patch.object(config, name, value))
                 (root / "tm").mkdir(parents=True)
                 run_dir = write_source_run(results_root / "sim_source")
                 optimization_dir = optimize_pixels.create_optimization_results_dir()
@@ -304,6 +307,7 @@ class OptimizePixelsFlowTest(unittest.TestCase):
     def _assert_report_is_usable(self, report, expected_method):
         """basic_cspsa.pyが読み取る値がそろっているか確かめる。"""
         self.assertIn(expected_method, report)
+        self.assertIn("ピクセル数の採用基準: ", report)
         self.assertIn("MLP_INPUT_PIXELS = ", report)
         self.assertIn("MLP_PIXEL_INDICES = ", report)
 
@@ -334,6 +338,19 @@ class OptimizePixelsFlowTest(unittest.TestCase):
         """評価器の分離後もTP固定の既存経路が動く。"""
         report = self._run(joint_tp=False)
         self._assert_report_is_usable(report, "TP固定")
+        self.assertIn("を満たす最小の入力数", report)
+
+    def test_unreachable_threshold_is_reported(self):
+        """目標精度に届かない場合、採用基準が変わったことを記録する。
+
+        TPEは目標未達のとき「最小の入力数」ではなく「最高検証精度の入力数」を
+        返す。この切り替えが記録されないと、入力数が最小化されたものと
+        誤解したまま本実験に進んでしまう。
+        """
+        report = self._run(joint_tp=True, PIXEL_JOINT_TP_ACCURACY_THRESHOLD=1.0)
+        self._assert_report_is_usable(report, "TP非固定")
+        self.assertIn("最高検証精度の入力数を採用", report)
+        self.assertNotIn("を満たす最小の入力数", report)
 
 
 if __name__ == "__main__":

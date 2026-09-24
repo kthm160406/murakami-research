@@ -97,6 +97,7 @@ def write_recommended_config(
     coordinate_validation_accuracy,
     final_evaluation,
     evaluation_method,
+    input_nodes_selection,
 ):
     """探索結果とconfig.pyへの反映手順をUTF-8テキストで保存する。"""
     try:
@@ -111,6 +112,7 @@ def write_recommended_config(
 生成時刻: {datetime.now().astimezone().isoformat(timespec='seconds')}
 使用した学習結果: {source_run}
 候補の評価方法: {evaluation_method}
+ピクセル数の採用基準: {input_nodes_selection}
 座標探索時の最高検証精度: {coordinate_validation_accuracy * 100:.2f}%
 最終検証精度: {final_evaluation.mean_validation_accuracy * 100:.2f}% ± {final_evaluation.std_validation_accuracy * 100:.2f}%
 未使用テストデータでの最終精度: {final_evaluation.mean_test_accuracy * 100:.2f}% ± {final_evaluation.std_test_accuracy * 100:.2f}%
@@ -476,9 +478,30 @@ def main(args, optimization_results_dir):
         print(f"[SETUP] 候補の評価方法: {evaluator.describe()}")
 
         print("[FLOW] 2/5 TPE代理モデルで入力ピクセル数を探索")
-        _, selected_trial, _ = run_tpe_search(evaluator, settings)
+        _, selected_trial, threshold_met = run_tpe_search(evaluator, settings)
 
         selected_input_nodes = selected_trial.params["input_nodes"]
+        selected_accuracy = selected_trial.user_attrs["mean_validation_accuracy"]
+        threshold_percent = settings.accuracy_threshold * 100
+        if threshold_met:
+            selection_note = f"目標精度{threshold_percent:.1f}%を満たす最小の入力数"
+        else:
+            # 目標未達のときTPEは「最小の入力数」ではなく「最高精度の入力数」を
+            # 返す。基準が変わったことを伝えないと結果を読み違える。
+            selection_note = (
+                f"目標精度{threshold_percent:.1f}%に到達した候補がないため、"
+                "最高検証精度の入力数を採用"
+            )
+            print(
+                f"[WARN] {selection_note}。"
+                "入力数の最小化は行われていません。"
+                "目標精度が高すぎないか、学習エポック数が足りているかを"
+                "確認してください"
+            )
+        print(
+            f"[TPE] 採用: N_in={selected_input_nodes}  "
+            f"検証精度={selected_accuracy * 100:.2f}%  ({selection_note})"
+        )
         print(f"[FLOW] 3/5 入力数を{selected_input_nodes}に固定して座標をベイズ最適化")
         coordinate_result = run_coordinate_bayesian_search(
             selected_input_nodes,
@@ -517,6 +540,7 @@ def main(args, optimization_results_dir):
         coordinate_result.validation_accuracy,
         final_evaluation,
         evaluator.describe(),
+        selection_note,
     )
 
 
