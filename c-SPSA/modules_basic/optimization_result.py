@@ -9,13 +9,25 @@ from pathlib import Path
 from . import config
 
 
+#: TP非固定（``--joint-tp``）の最適化ログに現れる目印。
+#: この行があれば、探索が過去の学習結果に依存していないことを示す。
+STANDALONE_MARKER = "[SETUP] 入力ファイル: 透過行列とMNISTのみ"
+
+
 @dataclass(frozen=True)
 class PixelOptimizationResult:
-    """最適化ログに記録されたTP取得元と推奨CCD座標。"""
+    """最適化ログに記録されたTP取得元と推奨CCD座標。
+
+    Attributes:
+        source_run (pathlib.Path or None): 探索に使った学習結果。
+            ``--joint-tp`` は候補ごとにTPを学習し直すため過去の学習結果を
+            使わず、その場合は ``None`` になる。MLP構成の取得元が
+            チェックポイントか ``config.py`` かがこれで決まる。
+    """
 
     results_dir: Path
     log_path: Path
-    source_run: Path
+    source_run: Path | None
     input_pixels: int
     pixel_indices: tuple[int, ...]
 
@@ -55,8 +67,11 @@ def load_pixel_optimization_result(requested):
         text,
         re.MULTILINE,
     )
+    standalone = STANDALONE_MARKER in text
     missing = []
-    if source_match is None:
+    if source_match is None and not standalone:
+        # TP固定の探索なのに取得元が読めない場合は、ログが途中で切れている
+        # 可能性が高い。推奨座標だけ拾って先へ進むと条件を誤る。
         missing.append("使用する学習結果")
     if input_match is None:
         missing.append("推奨ピクセル数")
@@ -87,14 +102,19 @@ def load_pixel_optimization_result(requested):
             f"最適化ログのMLP_PIXEL_INDICESは0～{available_pixels - 1}にしてください"
         )
 
-    source_run = _resolve_source_path(source_match.group(1), log_path)
-    required = [source_run / "W_phase_final.pth", source_run / "classifier_final.pth"]
-    absent = [path.name for path in required if not path.exists()]
-    if absent:
-        raise FileNotFoundError(
-            f"ログに記録されたTP取得元{source_run}に必要なファイルがありません: "
-            f"{', '.join(absent)}"
-        )
+    source_run = None
+    if source_match is not None:
+        source_run = _resolve_source_path(source_match.group(1), log_path)
+        required = [
+            source_run / "W_phase_final.pth",
+            source_run / "classifier_final.pth",
+        ]
+        absent = [path.name for path in required if not path.exists()]
+        if absent:
+            raise FileNotFoundError(
+                f"ログに記録されたTP取得元{source_run}に必要なファイルがありません: "
+                f"{', '.join(absent)}"
+            )
     return PixelOptimizationResult(
         results_dir=log_path.parent,
         log_path=log_path,

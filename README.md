@@ -31,6 +31,7 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 ├── c-SPSA/
 │   ├── modules_basic/      # 基本版の実装とconfig.py
 │   ├── scripts/            # 現行処理の実行スクリプト
+│   ├── tests/              # MATLAB・GPU不要の内部テスト
 │   ├── legacy/             # 橋口版の参照実装（現行処理から独立）
 │   ├── docs/               # Sphinxドキュメント
 │   ├── notebooks/          # 分析・検証用Notebook
@@ -177,6 +178,7 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 | real | 新規学習 | 最適化座標 | `basic_cspsa.py --mode real --pixel-optimization-results <最適化結果>` |
 | sim | 新規学習 | 同数のランダム座標 | 上のsimコマンドに`--random-pixel-coordinates`を追加 |
 | real | 新規学習 | 同数のランダム座標 | 上のrealコマンドに`--random-pixel-coordinates`を追加 |
+| sim/real | 新規学習 | 最適化座標とランダム座標を各N回 | `compare_pixel_coordinates.py <最適化結果> --repeats N` |
 
 実際には各スクリプト名の前へ次を付けます。
 
@@ -392,6 +394,65 @@ SLM=CCD=128px・4クラス・実測TM・CPU（16スレッド）で測定した�
 また、探索が推奨する入力数はクラス数以上に制限されます。`basic_cspsa.py`が
 クラス数未満の入力数を扱えないためで、`PIXEL_SEARCH_MIN_INPUT_NODES`が
 それより小さい場合は自動で引き上げ、ログに記録します。
+
+## 検証：最適化座標とランダム座標の比較（compare_pixel_coordinates.py）
+
+推奨座標が本当に効くのかを確かめる検証フェーズ用です。1回の実行で
+「最適化座標」と「ランダム座標」の学習・推論を指定回数ずつ行い、
+全試行を1つの表にまとめます。
+
+```powershell
+uv run python c-SPSA\scripts\compare_pixel_coordinates.py c-SPSA\results\<最適化結果> --repeats 10
+```
+
+実機で比較する場合は`--mode real`を付けます。
+
+### 比較の設計
+
+両条件で揃えるもの:
+
+| 揃える対象 | 揃え方 |
+|---|---|
+| 初期TP | `INITIAL_PHASE_SEED`から生成。全試行で同一 |
+| クラスタ分割 | 初期TPと`CLUSTER_KMEANS_SEED`から決まるため自動的に同一 |
+| 入力ピクセル数 | 最適化ログの推奨値 |
+| MLP構成 | 隠れ層・Dropout・学習率 |
+| 学習の乱数 | 試行`i`では両条件に同じシード（`--training-seed-base` + i） |
+
+違うのはCCD座標だけです。
+
+| 条件 | 座標 | 試行間の違い |
+|---|---|---|
+| 最適化座標 | 毎回まったく同じ | 学習の確率性のみ |
+| ランダム座標 | 試行ごとに別の座標 | 座標の引き運 + 学習の確率性 |
+
+TPとMLPはどちらの条件でも固定せず、毎回初期化して`basic_cspsa.py`と同じ
+条件で学習します。学習の乱数を試行番号で揃えているため、同じ試行番号どうしを
+引き算した「対応のある差」も集計されます。これは学習の確率性の影響を打ち消して
+座標の効果だけを見る指標です。
+
+### 出力
+
+```text
+c-SPSA/results/coordinate_comparison_Nslm..._<日時>/
+├── execution_log.txt     # 全試行の端末出力
+├── summary.csv           # 試行ごとの1行（精度、クラス別精度、シード、所要時間）
+├── summary.txt           # 条件ごとの平均・標準偏差・対応のある差
+├── optimized_01/ ... optimized_10/
+└── random_01/ ... random_10/
+```
+
+各試行のディレクトリの中身は`basic_cspsa.py`1回分と同じです（学習曲線、
+混同行列、`W_phase_final.pth`、`classifier_final.pth`など）。
+
+全試行でクラスタ分割IDが一致しているかは自動で検査し、ずれていれば警告します。
+
+### 所要時間
+
+1試行の撮影枚数は`2 × 訓練枚数 × エポック数 + テスト枚数`です。現在の設定
+（5エポック・訓練1200枚・テスト1200枚）なら1試行13,200撮影で、CPU実測の
+18ms/撮影なら約4分です。10回×2条件の20試行で**約1.3時間**になります。
+透過行列の読み込みとMNISTの走査は最初の1回だけです。
 
 ## 座標最適化の精度を高める
 

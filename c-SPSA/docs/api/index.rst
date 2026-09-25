@@ -19,5 +19,6 @@ API リファレンス
    coordinate_optimization
    optimization_result
    trainer
+   experiment
    visualize
    inspection

@@ -19,34 +19,14 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
-import numpy as np
 import torch
 
-from modules_basic import config, inspection, visualize
+from modules_basic import config
 from modules_basic.datasets import indices_by_class, load_mnist, make_subset
 from modules_basic.execution_log import print_reproduction_block, tee_console_output
+from modules_basic.experiment import run_training_experiment
 from modules_basic.optics import OpticalSystem
 from modules_basic.optimization_result import load_pixel_optimization_result
-from modules_basic.trainer import Trainer
-
-
-def confusion_matrix(true_labels, pred_labels):
-    """行=実際のクラス、列=予測クラス の混同行列（枚数）を作る。"""
-    n = config.NUM_CLASSES
-    matrix = np.zeros((n, n), dtype=int)
-    for t, p in zip(true_labels, pred_labels):
-        matrix[t, p] += 1
-    return matrix
-
-
-def print_class_report(matrix):
-    """クラスごとの「テスト枚数・正解数・正解率」を表としてコンソールに表示する。"""
-    print("[EVAL] クラス別の識別結果:")
-    for c in range(config.NUM_CLASSES):
-        total = matrix[c].sum()
-        correct = matrix[c, c]
-        rate = 100 * correct / total if total > 0 else 0.0
-        print(f"       クラス {c}: テスト {total}枚中 {correct}枚正解 ({rate:.1f}%)")
 
 
 def parse_args():
@@ -89,23 +69,33 @@ def configure_runtime(args):
         config.MLP_PIXEL_INDICES = (
             None if args.random_pixel_coordinates else recommendation.pixel_indices
         )
-        source_checkpoint = torch.load(
-            recommendation.source_run / "classifier_final.pth",
-            map_location="cpu",
-            weights_only=False,
-        )
-        expected = {
-            "num_classes": config.NUM_CLASSES,
-            "slm_size": config.SLM_SIZE,
-            "ccd_size": config.CCD_SIZE,
-        }
-        for key, value in expected.items():
-            if source_checkpoint.get(key) != value:
-                raise ValueError(
-                    f"最適化元の{key}={source_checkpoint.get(key)}と現在値={value}が一致しません"
-                )
-        config.CLASSIFIER_HIDDEN_DIMS = tuple(source_checkpoint["hidden_dims"])
-        config.CLASSIFIER_DROPOUT = float(source_checkpoint["dropout"])
+        if recommendation.source_run is None:
+            # --joint-tp の探索は過去の学習結果を使わないため、照合できる
+            # チェックポイントが存在しない。MLP構成はconfig.pyの値を使う。
+            print(
+                "[SETUP] 最適化はTP非固定で行われたため、MLP構成はconfig.pyの値を"
+                f"使います: hidden_dims={tuple(config.CLASSIFIER_HIDDEN_DIMS)} "
+                f"dropout={float(config.CLASSIFIER_DROPOUT)}"
+            )
+        else:
+            source_checkpoint = torch.load(
+                recommendation.source_run / "classifier_final.pth",
+                map_location="cpu",
+                weights_only=False,
+            )
+            expected = {
+                "num_classes": config.NUM_CLASSES,
+                "slm_size": config.SLM_SIZE,
+                "ccd_size": config.CCD_SIZE,
+            }
+            for key, value in expected.items():
+                if source_checkpoint.get(key) != value:
+                    raise ValueError(
+                        f"最適化元の{key}={source_checkpoint.get(key)}と"
+                        f"現在値={value}が一致しません"
+                    )
+            config.CLASSIFIER_HIDDEN_DIMS = tuple(source_checkpoint["hidden_dims"])
+            config.CLASSIFIER_DROPOUT = float(source_checkpoint["dropout"])
     elif args.random_pixel_coordinates:
         config.MLP_PIXEL_INDICES = None
 
@@ -185,58 +175,12 @@ def main(reproduction_command=None, recommendation=None):
     optical = OpticalSystem()
 
     try:
-        # --- 3. 学習 ---
-        trainer = Trainer(optical, train_dataset, train_index_map)
-        trainer.run(config.EPOCHS)
-        print(f"\n[TRAIN] 学習完了: 訓練ベスト精度 {trainer.best_accuracy:.2f}%")
-
-        # --- 4. テスト評価 ---
-        print(f"\n[EVAL] テストデータ {len(test_labels)}枚で評価します")
-        predictions, test_intensity = trainer.predict_with_intensity(test_images)
-        accuracy = 100 * (predictions == test_labels).float().mean().item()
-        print(f"[EVAL] テスト精度: {accuracy:.2f}%  "
-              f"(訓練ベスト: {trainer.best_accuracy:.2f}%)")
-
-        # クラス別の識別結果（混同行列）を表として出力する
-        matrix = confusion_matrix(test_labels.cpu().numpy(), predictions.cpu().numpy())
-        print_class_report(matrix)
-
-        # --- 5. 結果保存 ---
-        visualize.save_training_curves(trainer.loss_log, trainer.accuracy_log)
-        visualize.save_confusion_matrix(matrix)
-        visualize.save_class_intensity_distributions(
-            test_intensity,
-            test_labels,
-            trainer.class_pixels,
+        # --- 3. 学習・評価・保存 ---
+        # 中身は modules_basic/experiment.py にあり、比較実験
+        # （compare_pixel_coordinates.py）と同じ処理を共有する。
+        run_training_experiment(
+            optical, train_dataset, train_index_map, test_images, test_labels
         )
-        config.RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-        phase_path = config.RESULTS_DIR / "W_phase_final.pth"
-        torch.save(trainer.W, phase_path)
-        print(f"[SAVE] {phase_path}")
-
-        # MLPだけでなく、その入力を決める選択ピクセルも同時に保存する。
-        # これらが揃って初めて、学習後の分類器を同じ条件で再構築できる。
-        classifier_path = config.RESULTS_DIR / "classifier_final.pth"
-        torch.save({
-            "model_type": type(trainer.classifier).__name__,
-            "state_dict": trainer.classifier.state_dict(),
-            "input_dim": sum(len(pixels) for pixels in trainer.class_pixels),
-            "hidden_dims": trainer.classifier.hidden_dims,
-            "dropout": trainer.classifier.dropout,
-            "num_classes": config.NUM_CLASSES,
-            "class_pixels": [pixels.detach().cpu() for pixels in trainer.class_pixels],
-            "initial_phase_seed": config.INITIAL_PHASE_SEED,
-            "cluster_kmeans_seed": config.CLUSTER_KMEANS_SEED,
-            "cluster_partition_id": trainer.cluster_partition_id,
-            "mode": config.MODE,
-            "slm_size": config.SLM_SIZE,
-            "ccd_size": config.CCD_SIZE,
-        }, classifier_path)
-        print(f"[SAVE] {classifier_path}")
-
-        # 位相パターンの統計表示＋図（虹色・グレースケール両方）を同時に出力
-        inspection.report_phase(trainer.W, name="W_phase_final", source=phase_path)
-
     finally:
         # 途中でエラーが起きてもMATLAB Engineは必ず終了させる
         optical.close()
