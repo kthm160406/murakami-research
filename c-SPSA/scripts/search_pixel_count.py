@@ -81,11 +81,12 @@ def main(args, results_dir):
     if min(counts) < config.NUM_CLASSES:
         raise ValueError(f"下限はクラス数 {config.NUM_CLASSES} 以上にしてください")
 
+    conditions = learning_conditions(joint_settings)
     prepare_settings(results_dir, {
         "stage": "pixel_count",
         "pixel_counts": counts,
         "trials": trial_table(trials),
-        **learning_conditions(joint_settings),
+        **conditions,
     }, resume)
 
     runs_path = results_dir / "runs.jsonl"
@@ -103,7 +104,7 @@ def main(args, results_dir):
          "TRIAL_PHASE_SEED_BASE": config.TRIAL_PHASE_SEED_BASE,
          "TRIAL_TRAINING_SEED_BASE": config.TRIAL_TRAINING_SEED_BASE,
          "TRIAL_PIXEL_SEED_BASE": config.TRIAL_PIXEL_SEED_BASE,
-         **learning_conditions(joint_settings)},
+         **conditions},
         notes=["全条件は settings.json にも保存しています"],
     )
 

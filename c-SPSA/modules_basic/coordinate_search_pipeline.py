@@ -27,7 +27,13 @@ from dataclasses import asdict, dataclass
 import numpy as np
 
 from . import config
-from .coordinate_optimization import _build_frequency_prior, _proposal_masks, _random_mask
+from .coordinate_optimization import (
+    MaskEvaluation,
+    _build_frequency_prior,
+    _design_matrix,
+    _proposal_masks,
+    _random_mask,
+)
 from .result_files import (
     EXCEL_DIR_NAME,
     append_jsonl,
@@ -96,6 +102,31 @@ class PipelineSettings:
     def as_dict(self):
         return asdict(self)
 
+    def validate(self, available_pixels, input_pixels):
+        """規模と乱数の設定が、探索を最後まで進められる値かを検査する。"""
+        positive = {
+            "COORD_SCREEN_APPEARANCES": self.screen_appearances,
+            "COORD_BO_EVALUATIONS": self.bo_evaluations,
+            "PIXEL_COORD_PROPOSAL_POOL_SIZE": self.proposal_pool,
+            "COORD_REBO_TOP_PER_RUN": self.rebo_top_per_run,
+            "COORD_FINAL_TOP_MASKS": self.final_top_masks,
+        }
+        for name, value in positive.items():
+            if value < 1:
+                raise ValueError(f"{name} は1以上にしてください: {value}")
+        if self.rebo_evaluations < 0:
+            raise ValueError("COORD_REBO_EVALUATIONS は0以上にしてください")
+        if not self.bo_run_seeds:
+            raise ValueError("COORD_BO_RUN_SEEDS に1つ以上のシードを入れてください")
+        if min(self.bo_initial_ratio) < 0 or self.bo_initial < 1:
+            raise ValueError("COORD_BO_INITIAL_RATIO は、初期のマスクが1つ以上になる比にしてください")
+        if not 0 < self.elite_fraction <= 1 or not 0 <= self.prior_mix <= 1:
+            raise ValueError("PIXEL_COORD_ELITE_FRACTION と PIXEL_COORD_PRIOR_MIX は0〜1にしてください")
+        if self.ucb_beta < 0:
+            raise ValueError("PIXEL_COORD_UCB_BETA は0以上にしてください")
+        if not config.NUM_CLASSES <= input_pixels < self.candidate_pool <= available_pixels:
+            raise ValueError("クラス数 ≤ ピクセル数 < 候補画素数 ≤ CCD画素数 にしてください")
+
 
 @dataclass(frozen=True)
 class MaskScore:
@@ -138,17 +169,6 @@ class ScoreCache:
               f"（{' / '.join(f'{a * 100:.2f}' for a in accuracies)}）"
               f"{self.evaluator.progress_note()}")
         return score, False
-
-
-def _design(columns_list, lookup):
-    """マスクの列を候補画素の0/1行列にする（候補外の画素は無視）。"""
-    matrix = np.zeros((len(columns_list), len(lookup)))
-    for row, columns in enumerate(columns_list):
-        for pixel in columns:
-            index = lookup.get(pixel)
-            if index is not None:
-                matrix[row, index] = 1.0
-    return matrix
 
 
 def run_screening(cache, settings, available_pixels, input_pixels):
@@ -202,8 +222,8 @@ def run_bayesian_optimization(cache, *, label, log_path, pool, prior, input_pixe
         print(f"[COORD] {label}: {len(history)}反復まで済んでいるため、続きから再開します")
 
     base = list(base_evaluations)
-    base_x = _design([item.columns for item in base], lookup)
-    run_x = _design([item.columns for item in run_evaluations], lookup)
+    base_x = _design_matrix(base, lookup)
+    run_x = _design_matrix(run_evaluations, lookup)
     total = n_initial + n_sequential
     for step in range(len(history) + 1, total + 1):
         if step <= n_initial:
@@ -225,11 +245,12 @@ def run_bayesian_optimization(cache, *, label, log_path, pool, prior, input_pixe
                 print(f"[WARN] {label}: 未評価のマスクを作れなくなったため、"
                       f"{step - 1}反復で終了します")
                 break
-            mean, std = model.predict(_design(proposals, lookup), return_std=True)
+            candidates = [MaskEvaluation(columns, 0.0) for columns in proposals]
+            mean, std = model.predict(_design_matrix(candidates, lookup), return_std=True)
             columns = proposals[int(np.argmax(mean + ucb_beta * std))]
         score, from_cache = cache.score(columns, f"{label} {step}/{total}")
         run_evaluations.append(score)
-        run_x = np.vstack([run_x, _design([score.columns], lookup)])
+        run_x = np.vstack([run_x, _design_matrix([score], lookup)])
         append_jsonl(log_path, {
             "step": step, "stage": stage, "key": list(score.columns),
             "validation_accuracy": score.validation_accuracy,
@@ -286,8 +307,7 @@ def run_coordinate_pipeline(evaluator, input_pixels, settings, eval_trials,
                             final_trials, results_dir):
     """絞り込みから最終確認までを行い、推奨座標（昇順タプル）を返す。"""
     available = evaluator.available_pixels
-    if not config.NUM_CLASSES <= input_pixels < settings.candidate_pool <= available:
-        raise ValueError("クラス数 ≤ ピクセル数 < 候補画素数 ≤ CCD画素数 にしてください")
+    settings.validate(available, input_pixels)
     cache = ScoreCache(evaluator, eval_trials, results_dir / "evaluations.jsonl")
 
     print("[FLOW] 1/4 全画素からのランダムな評価で候補画素を絞り込み")

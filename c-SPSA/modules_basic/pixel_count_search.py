@@ -2,10 +2,10 @@
 
 2つの工程に分かれる。
 
-1. **実行**（:func:`run_pixel_counts`）— 指定した範囲の全ピクセル数について、
+1. 実行（:func:`run_pixel_counts`）: 指定した範囲の全ピクセル数について、
    決められた試行をすべて学習し、精度を ``runs.jsonl`` へ1回ずつ追記する。
    範囲を分ければ、複数のPCで同時に進められる。
-2. **選択**（:func:`summarize_counts` と :func:`select_pixel_count`）—
+2. 選択（:func:`summarize_counts` と :func:`select_pixel_count`）:
    全範囲の学習が終わってから結果をまとめ、要求精度を当てはめる。
    **全試行で要求精度を満たす最小のピクセル数** を最適なピクセル数とする。
 
@@ -138,28 +138,50 @@ def summarize_counts(records, trial_indices):
     ]
 
 
-def select_pixel_count(summaries, required_accuracy):
+#: :func:`select_pixel_count` が返す判定。
+PASSED, FAILED, INCOMPLETE = "合格", "不合格", "未完了"
+
+
+def select_pixel_count(summaries, required_accuracy, planned_counts=()):
     """全試行で要求精度を満たす最小のピクセル数を選ぶ。
 
-    合格 = 全試行の検証精度の最低値 ≥ 要求精度。試行が揃っていないピクセル数は
-    判断に使わない。偶然合格した点を選ばないよう、**それより大きい
-    ピクセル数もすべて合格している** 最小のピクセル数を選ぶ。
+    判定は次の3つ。
+
+    * 合格 — 全試行が揃い、最低値 ≥ 要求精度
+    * 不合格 — 要求精度を下回った試行が1つでもある（残りの試行によらない）
+    * 未完了 — 試行が揃っておらず、まだ下回った試行もない。予定していたのに
+      記録が1つも無いピクセル数（``planned_counts``）もここに入る
+
+    偶然合格した点を選ばないよう、**それより大きいピクセル数もすべて合格している**
+    最小のピクセル数を選ぶ。大きい方から見ていき、未完了に当たったら決められないので
+    選ばない（その上の合格を「未完了がなければの候補」として返す）。
 
     Args:
         summaries (list[CountSummary]): :func:`summarize_counts` の結果。
         required_accuracy (float): 要求精度（0〜1）。
+        planned_counts (Iterable[int]): 実行予定だったピクセル数（``settings.json``）。
 
     Returns:
-        tuple[dict[int, bool], int or None]: ピクセル数ごとの合否と、最適なピクセル数。
-        最大のピクセル数でも不合格なら ``None``（範囲を広げる必要がある）。
+        tuple: ``(判定, 最適なピクセル数, 判断を止めた未完了のピクセル数, 候補)``。
+        判定はピクセル数 → 合格/不合格/未完了 の辞書。最適なピクセル数は、
+        最大のピクセル数が不合格のとき、または未完了で止まったとき ``None``。
     """
-    complete = [s for s in summaries if s.complete]
-    passed = {
-        s.input_pixels: s.validation.min >= required_accuracy for s in complete
-    }
-    selected = None
-    for summary in reversed(complete):
-        if not passed[summary.input_pixels]:
-            break
-        selected = summary.input_pixels
-    return passed, selected
+    by_count = {summary.input_pixels: summary for summary in summaries}
+    status = {}
+    for count in sorted(set(by_count) | set(planned_counts)):
+        summary = by_count.get(count)
+        if summary is not None and summary.validation.min < required_accuracy:
+            status[count] = FAILED
+        elif summary is not None and summary.complete:
+            status[count] = PASSED
+        else:
+            status[count] = INCOMPLETE
+
+    candidate = None
+    for count in sorted(status, reverse=True):
+        if status[count] == FAILED:
+            return status, candidate, None, candidate
+        if status[count] == INCOMPLETE:
+            return status, None, count, candidate
+        candidate = count
+    return status, candidate, None, candidate

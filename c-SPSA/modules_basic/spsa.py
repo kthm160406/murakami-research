@@ -193,6 +193,8 @@ def cluster_perturbation(shape, cluster_pixels, device):
         全16384画素のうち1回あたり約5000〜5700画素のみが動く。
     """
     delta = torch.zeros(shape, device=device).flatten()
-    signs = torch.randint(0, 2, (len(cluster_pixels),), device=device) * 2 - 1
+    # 符号はCPUの乱数で引いてから移す。同じシードでもCPUとGPUでは乱数列が違うため、
+    # デバイスで引くとGPU機とCPU機で同じ試行の学習の道筋が変わってしまう。
+    signs = (torch.randint(0, 2, (len(cluster_pixels),)) * 2 - 1).to(device)
     delta[torch.tensor(cluster_pixels, device=device)] = signs.float()
     return delta.reshape(shape)

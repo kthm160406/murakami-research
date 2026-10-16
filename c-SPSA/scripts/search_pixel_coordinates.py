@@ -33,6 +33,7 @@ from modules_basic.result_files import (
     load_settings,
     new_results_dir,
     prepare_settings,
+    read_jsonl,
 )
 from modules_basic.trials import check_trial_groups, make_trials, trial_table
 
@@ -72,13 +73,16 @@ def main(args, results_dir):
     }, resume)
 
     available = config.CCD_SIZE ** 2
+    settings.validate(available, input_pixels)
     planned = (settings.planned_masks(available, input_pixels) * len(eval_trials)
                + settings.final_top_masks * len(final_trials))
+    done = (len(read_jsonl(results_dir / "evaluations.jsonl")) * len(eval_trials)
+            + len(read_jsonl(results_dir / "final.jsonl")))
     print(f"[SETUP] 結果: {results_dir}")
     print(f"[SETUP] ピクセル数 {input_pixels}  絞り込み {settings.screen_masks(available, input_pixels)}マスク  "
           f"ベイズ最適化 {len(settings.bo_run_seeds)}回 × {settings.bo_evaluations}マスク  "
           f"再度の最適化 {settings.rebo_evaluations}マスク  最終確認 {settings.final_top_masks}マスク")
-    print(f"[SETUP] 学習回数（最大） {planned}回  デバイス {config.DEVICE}  "
+    print(f"[SETUP] 学習回数（最大） {planned}回（済み {done}回）  デバイス {config.DEVICE}  "
           f"スレッド {torch.get_num_threads()}")
     print(r"[REPRODUCE] uv run python c-SPSA\scripts\search_pixel_coordinates.py "
           f"--resume {results_dir}")
@@ -95,7 +99,7 @@ def main(args, results_dir):
             optical, train_dataset, search_index_map,
             validation_images, validation_labels, test_images, test_labels,
             tuple(config.CLASSIFIER_HIDDEN_DIMS), float(config.CLASSIFIER_DROPOUT),
-            joint_settings, planned_evaluations=planned,
+            joint_settings, planned_evaluations=planned - done,
         )
         print(f"[SETUP] 評価方法: {evaluator.describe()}")
         columns = run_coordinate_pipeline(

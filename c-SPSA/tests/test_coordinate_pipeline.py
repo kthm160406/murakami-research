@@ -116,6 +116,18 @@ class CoordinatePipelineTest(unittest.TestCase):
         self.assertEqual(rebo[0], rebo[1])
 
 
+class PipelineSettingsTest(unittest.TestCase):
+    def test_invalid_settings_are_rejected(self):
+        from dataclasses import replace
+
+        with mock.patch.object(config, "NUM_CLASSES", 2):
+            SETTINGS.validate(CCD * CCD, INPUT_PIXELS)
+            for change in ({"bo_initial_ratio": (0, 5)}, {"final_top_masks": 0},
+                           {"bo_run_seeds": ()}, {"candidate_pool": INPUT_PIXELS}):
+                with self.assertRaises(ValueError):
+                    replace(SETTINGS, **change).validate(CCD * CCD, INPUT_PIXELS)
+
+
 class CoordinateScriptTest(unittest.TestCase):
     def test_logged_run_is_readable_by_comparison(self):
         overrides = dict(

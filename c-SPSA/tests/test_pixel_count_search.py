@@ -72,9 +72,9 @@ class PixelCountLogicTest(unittest.TestCase):
         summaries = summarize_counts(records_for({
             8: [0.80, 0.85], 16: [0.91, 0.89], 24: [0.92, 0.91], 32: [0.93, 0.92],
         }), [1, 2])
-        passed, selected = select_pixel_count(summaries, 0.90)
-        self.assertEqual(passed, {8: False, 16: False, 24: True, 32: True})
-        self.assertEqual(selected, 24)
+        status, selected, blocked_by, _ = select_pixel_count(summaries, 0.90)
+        self.assertEqual(status, {8: "不合格", 16: "不合格", 24: "合格", 32: "合格"})
+        self.assertEqual((selected, blocked_by), (24, None))
 
     def test_lucky_small_count_is_not_selected(self):
         """小さい点が偶然合格しても、それより上に不合格があれば選ばない。"""
@@ -87,10 +87,28 @@ class PixelCountLogicTest(unittest.TestCase):
         summaries = summarize_counts(records_for({8: [0.91, 0.92], 16: [0.89, 0.93]}), [1, 2])
         self.assertIsNone(select_pixel_count(summaries, 0.90)[1])
 
-    def test_incomplete_counts_are_not_used(self):
-        summaries = summarize_counts(records_for({8: [0.95, 0.95], 16: [0.95]}), [1, 2])
+    def test_incomplete_count_blocks_the_decision(self):
+        """試行が揃っていない点があると、それより下は決めずに止める。"""
+        summaries = summarize_counts(records_for({8: [0.95, 0.95], 16: [0.95], 24: [0.95, 0.95]}),
+                                     [1, 2])
         self.assertFalse(summaries[1].complete)
-        self.assertEqual(select_pixel_count(summaries, 0.90), ({8: True}, 8))
+        status, selected, blocked_by, candidate = select_pixel_count(summaries, 0.90)
+        self.assertEqual(status[16], "未完了")
+        self.assertEqual((selected, blocked_by, candidate), (None, 16, 24))
+
+    def test_incomplete_count_with_a_failing_trial_is_failed(self):
+        """揃っていなくても、1試行でも下回っていれば不合格として扱う。"""
+        summaries = summarize_counts(records_for({8: [0.95, 0.95], 16: [0.80], 24: [0.95, 0.95]}),
+                                     [1, 2])
+        status, selected, blocked_by, _ = select_pixel_count(summaries, 0.90)
+        self.assertEqual(status[16], "不合格")
+        self.assertEqual((selected, blocked_by), (24, None))
+
+    def test_planned_but_missing_count_blocks_the_decision(self):
+        """予定していたのに記録が無い点（結果フォルダの渡し忘れなど）でも止める。"""
+        summaries = summarize_counts(records_for({8: [0.95, 0.95]}), [1, 2])
+        status, selected, blocked_by, _ = select_pixel_count(summaries, 0.90, [8, 16])
+        self.assertEqual((status[16], selected, blocked_by), ("未完了", None, 16))
 
 
 class PixelCountResumeTest(unittest.TestCase):

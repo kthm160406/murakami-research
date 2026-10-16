@@ -39,6 +39,7 @@ napoleon_include_private_with_doc = True   # _capture_real などの内部実装
 napoleon_use_admonition_for_notes = True
 napoleon_use_admonition_for_examples = True
 napoleon_use_rtype = False                 # 戻り値の型を説明文と同じ行に出す
+napoleon_use_ivar = True                   # Attributes をフィールド一覧で出し、dataclass の属性と二重に載らないようにする
 
 # ============================================================
 # autodoc

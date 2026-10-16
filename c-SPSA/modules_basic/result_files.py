@@ -27,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import config
+from .optics import measured_tm_id
 
 #: 結果ディレクトリ内のExcel用CSVの置き場所。
 EXCEL_DIR_NAME = "excel"
@@ -126,7 +127,8 @@ def write_excel_readme(directory, entries):
                  "標準誤差（または標準偏差）の列を指定してください。")
     path = Path(directory) / "README.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8-sig")
+    with path.open("w", encoding="utf-8-sig", newline="\r\n") as handle:
+        handle.write("\n".join(lines) + "\n")
     print(f"[SAVE] {path}")
 
 
@@ -143,23 +145,23 @@ def append_jsonl(path, record):
 
 
 def read_jsonl(path):
-    """JSON Linesを読む。強制終了で途中まで書かれた最終行は読み捨てる。"""
+    """JSON Linesを読む。
+
+    強制終了で途中まで書かれた最終行（改行で終わっていない行）は、ファイルから
+    切り取ってから読む。残したままだと、次の追記がその断片の後ろに続いて書かれ、
+    以後の読み込みが壊れるため。
+    """
     path = Path(path)
     if not path.exists():
         return []
-    records = []
-    lines = path.read_text(encoding="utf-8").splitlines()
-    for number, line in enumerate(lines, start=1):
-        if not line.strip():
-            continue
-        try:
-            records.append(json.loads(line))
-        except json.JSONDecodeError:
-            if number == len(lines):
-                print(f"[WARN] {path.name} の途中で切れた最終行を読み捨てます")
-                continue
-            raise
-    return records
+    data = path.read_bytes()
+    if data and not data.endswith(b"\n"):
+        keep = data.rfind(b"\n") + 1
+        with path.open("r+b") as handle:
+            handle.truncate(keep)
+        print(f"[WARN] {path.name} の途中で切れた最終行を取り除きました")
+        data = data[:keep]
+    return [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
 
 
 def _normalized(value):
@@ -212,25 +214,43 @@ def new_results_dir(prefix):
     return directory.resolve()
 
 
-def learning_conditions(joint_settings):
+def learning_conditions(joint_settings=None):
     """結果の比較・再開で一致していなければならない学習条件。
 
+    simでは実測TMの識別子も含み、実測TMが無ければここで止まる
+    （:func:`~modules_basic.optics.measured_tm_id`）。
+
     Args:
-        joint_settings (~modules_basic.mask_evaluators.JointTpSettings):
-            候補学習のエポック数・枚数・バッチサイズ。
+        joint_settings (~modules_basic.mask_evaluators.JointTpSettings, optional):
+            探索（段階1・2）の候補学習の条件。省略すると、本番と比較実験
+            （``basic_cspsa.py``・段階3）の条件（``EPOCHS`` など）を使う。
     """
+    if joint_settings is None:
+        sizes = {
+            "epochs": config.EPOCHS,
+            "train_size_per_class": config.TRAIN_SIZE_PER_CLASS,
+            "validation_size_per_class": None,
+            "test_size_per_class": config.TEST_SIZE_PER_CLASS,
+            "batch_size": config.BATCH_SIZE,
+        }
+    else:
+        sizes = {
+            "epochs": joint_settings.epochs,
+            "train_size_per_class": joint_settings.train_size_per_class,
+            "validation_size_per_class": joint_settings.validation_size_per_class,
+            "test_size_per_class": joint_settings.test_size_per_class,
+            "batch_size": joint_settings.batch_size,
+        }
     return {
         "mode": config.MODE,
+        "tm": measured_tm_id() if config.MODE == "sim" else "real",
+        "device": config.DEVICE.type,
         "slm_size": config.SLM_SIZE,
         "ccd_size": config.CCD_SIZE,
         "num_classes": config.NUM_CLASSES,
         "num_clusters": config.NUM_CLUSTERS,
         "cluster_kmeans_seed": config.CLUSTER_KMEANS_SEED,
-        "epochs": joint_settings.epochs,
-        "train_size_per_class": joint_settings.train_size_per_class,
-        "validation_size_per_class": joint_settings.validation_size_per_class,
-        "test_size_per_class": joint_settings.test_size_per_class,
-        "batch_size": joint_settings.batch_size,
+        **sizes,
         "classifier_hidden_dims": list(config.CLASSIFIER_HIDDEN_DIMS),
         "classifier_dropout": config.CLASSIFIER_DROPOUT,
         "classifier_lr": config.CLASSIFIER_LR,

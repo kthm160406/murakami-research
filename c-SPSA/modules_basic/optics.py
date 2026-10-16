@@ -73,6 +73,7 @@ CPU でも結果は同一で速度差もごく小さい。
    ソフトウェアによるシャッター制御は実装されていないため、
    光学系側での確認が必要。
 """
+import hashlib
 import math
 import time
 
@@ -80,6 +81,49 @@ import numpy as np
 import torch
 
 from . import config
+
+
+def tm_paths():
+    """実測TMの実部・虚部ファイルのパス（SLM_SIZE・CCD_SIZE がファイル名に入る）。"""
+    n = config.SLM_SIZE
+    return (
+        config.TM_DIR / f"real_TM_Nslm{n}_Nccd{config.CCD_SIZE}.npy",
+        config.TM_DIR / f"imag_TM_Nslm{n}_Nccd{config.CCD_SIZE}.npy",
+    )
+
+
+def measured_tm_id():
+    """使う実測TMを識別する短い値。探索・比較の ``settings.json`` に記録する。
+
+    ファイル名・大きさ・先頭と末尾の1MBから作るので、2GBを読まずに求まる。
+    TMが無いと、ファイルが無いPCや再開のたびに別のランダムTMで学習してしまい、
+    結果を混ぜても気づけない。そのため既定では止める。テストなどでランダムTMを
+    使う場合は :data:`~modules_basic.config.ALLOW_RANDOM_TM` を ``True`` にする。
+
+    Returns:
+        str: 実測TMの識別子。ランダムTMを許可していてTMが無ければ ``"random"``。
+
+    Raises:
+        FileNotFoundError: 実測TMが無く、ランダムTMも許可されていないとき。
+    """
+    paths = tm_paths()
+    if not all(path.exists() for path in paths):
+        if getattr(config, "ALLOW_RANDOM_TM", False):
+            return "random"
+        raise FileNotFoundError(
+            "実測TMが見つかりません: " + ", ".join(str(path) for path in paths)
+            + "。PCごとに c-SPSA/data/TM/ へ配置してください"
+        )
+    digest = hashlib.sha256()
+    block = 1 << 20
+    for path in paths:
+        size = path.stat().st_size
+        digest.update(f"{path.name}:{size}".encode())
+        with path.open("rb") as handle:
+            digest.update(handle.read(block))
+            handle.seek(max(size - block, 0))
+            digest.update(handle.read(block))
+    return digest.hexdigest()[:16]
 
 
 def quantize_phase(w):
@@ -378,8 +422,7 @@ class OpticalSystem:
             = 約 **2.1 GB** となり、メモリを大量に消費する。
         """
         n = config.SLM_SIZE
-        real_path = config.TM_DIR / f"real_TM_Nslm{n}_Nccd{config.CCD_SIZE}.npy"
-        imag_path = config.TM_DIR / f"imag_TM_Nslm{n}_Nccd{config.CCD_SIZE}.npy"
+        real_path, imag_path = tm_paths()
 
         if real_path.exists() and imag_path.exists():
             # complex64 の配列へ実部・虚部を直接書き込む。`real + 1j * imag` は

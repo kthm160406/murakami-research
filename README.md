@@ -76,7 +76,8 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 
 詳しくは下の「ピクセル数・座標の最適化（段階1〜3）」の節を参照してください。
 
-1. 環境を準備し、実測TMの2ファイルを`c-SPSA/data/TM/`へ配置します。
+1. 環境を準備し、実測TMの2ファイルを`c-SPSA/data/TM/`へ配置します。段階1〜3の
+   スクリプトは、simで実測TMが無いと止まります（実行するPCすべてに必要です）。
 
    ```powershell
    uv sync
@@ -197,6 +198,7 @@ TPとMLPを初期状態から学習し直して評価します（TPは固定し�
 
 候補の学習条件は本番（`basic_cspsa.py`）と同じにします。条件が違うと、探索で選んだ
 ピクセルが本番では効かないおそれがあるためです。early stoppingは使いません。
+違いは、段階1・2の学習に使う画像から検証用の画像（各クラス980枚）を除くことだけです。
 
 | 項目 | 値 | config |
 |---|---|---|
@@ -211,7 +213,8 @@ TPとMLPを初期状態から学習し直して評価します（TPは固定し�
 - テスト画像はMNIST公式テストデータで、判断には使わず記録だけします。数字0の
   公式テストが980枚しかないため、全クラスを980枚に揃えています。
 - 検証3,920枚での精度の測定のぶれは約±0.4ポイントです（精度94%のとき）。
-- 1回の学習の撮影数は`2 × 1,200 × 20 + 3,920 = 51,920`枚です。
+- 1回の学習の撮影数は、学習`2 × 1,200 × 20`枚に検証かテストの3,920枚を足した51,920枚です。
+  段階1と段階2の最終確認は検証とテストの両方を撮影するので55,840枚です。
 
 ### 試行
 
@@ -265,8 +268,9 @@ uv run python c-SPSA\scripts\search_pixel_count.py --min 4 --max 60
 uv run python c-SPSA\scripts\search_pixel_count.py --min 68 --max 120
 ```
 
-- 1回の学習はCPU（16スレッド）で約15.6分です。1点30回で約8時間、既定の16点で
-  1台なら約5日、2台で分担すれば約2.5日です。
+- 1回の学習はCPU（16スレッド）で約17分です。1点30回で約8.4時間、既定の16点で
+  1台なら約5.6日、2台で分担すれば約2.8日です。GPU（RTX 5080）なら1回約12〜18秒、
+  全体で約1.5〜2.5時間の見込みです。
 - 1台で複数を同時に動かすと、CPUを取り合うだけで全体はほとんど速くなりません。
   分けるときは別々のPCで実行してください。1台で動かす場合は`--threads`で
   スレッド数を分け合います。1プロセスあたり約3GBのメモリを使います。
@@ -283,7 +287,11 @@ uv run python c-SPSA\scripts\select_pixel_count.py c-SPSA\results\<PC1の結果>
   偶然合格しても選ばないためです。
 - `--required-accuracy`を省くと、集計とExcel用CSVだけを出します（要求精度を決める下見）。
   要求精度は、結果を見て都合よく変えないよう、事前に決めて記録しておきます。
-- 全試行が揃っていないピクセル数、学習条件や試行が違う結果は判断に使いません。
+- 試行が揃っていないピクセル数は、1試行でも要求精度を下回っていれば不合格、そうでなければ
+  「未完了」とします。大きい方から見て未完了に当たると、最適なピクセル数を決めずに
+  警告します（実行中の範囲や、渡し忘れた結果フォルダがあると気づけるように）。
+- 学習条件・試行・TMが違う結果はまとめずに止めます。計算したデバイス（CPU/GPU）が
+  違う場合は警告だけ出します（同じ試行の乱数はCPUで引くので、差は数値誤差程度です）。
 - 最大のピクセル数でも合格しない場合は、範囲を広げて段階1を追加で実行し、
   その結果も並べて渡します。境界を細かく調べたい場合も、細かい刻みの範囲を追加します。
 
@@ -331,7 +339,7 @@ uv run python c-SPSA\scripts\search_pixel_coordinates.py --input-pixels 72
 ### 段階3：比較（compare_pixel_coordinates.py）
 
 最適化座標と、同数のランダム座標を、試行41〜50で10回ずつ交互に学習してテスト精度を
-比べます（詳しくは下の「検証：最適化座標とランダム座標の比較」）。試行ごとに初期TPを変え、
+比べます（詳しくは次の「検証：最適化座標とランダム座標の比較」）。試行ごとに初期TPを変え、
 同じ試行の2条件では初期TP・学習の乱数を揃えます。統計検定は行わず、平均・標準偏差・
 標準誤差と、同じ試行どうしの差、最適化座標が上回った試行数を出します。
 
@@ -358,13 +366,15 @@ coordinate_search_.../           # 段階2
 └── excel/
 
 coordinate_comparison_.../       # 段階3
+├── settings.json, runs.jsonl      # 再開用
 ├── execution_log.txt, summary.csv, summary.txt
 ├── excel/
 ├── optimized_01/ … optimized_10/   # 各試行（中身は basic_cspsa.py 1回分と同じ）
 └── random_01/ … random_10/
 ```
 
-途中で止まったら、同じフォルダを`--resume`に渡します。`settings.json`と今の設定が
+途中で止まったら、同じフォルダを`--resume`に渡します（段階1〜3のすべてで使えます）。
+`settings.json`と今の設定が
 違えば、再開せずに止めます。
 
 ### Excel用CSV
@@ -381,218 +391,6 @@ coordinate_comparison_.../       # 段階3
 | 2 | `bo_progress.csv`、`run_best.csv`、`run_overlap.csv`、`pixel_selection_map.csv`、`final_candidates.csv`、`screening_distribution.csv` |
 | 3 | `comparison_summary.csv`、`comparison_trials.csv`、`comparison_difference.csv`、`comparison_class.csv` |
 
-## 通常学習：basic_cspsa.py
-
-simでconfigの座標設定を使う場合：
-
-```powershell
-uv run python c-SPSA\scripts\basic_cspsa.py --mode sim
-```
-
-- `MLP_PIXEL_INDICES = None`：`MLP_INPUT_PIXELS`個をランダム選択
-- `MLP_PIXEL_INDICES = (...)`：指定座標を使用
-- TPは毎回初期化し、c-SPSAで更新
-- MLPはAdamで同時学習
-
-結果は`c-SPSA/results/<mode>_Nslm..._<日時>/`へ保存されます。主な出力は
-`execution_log.txt`、`W_phase_final.pth`、`classifier_final.pth`、学習曲線、
-混同行列、選択画素、クラス別CCD平均強度です。
-
-`class_intensity_distributions.html`では各画素にカーソルを合わせると、CCD座標と
-正規化後のクラス平均強度を確認できます。PNGは静止画です。
-
-## 旧方式：学習後のピクセル数・座標最適化（optimize_pixels.py）
-
-以下の`optimize_pixels.py`の節は、段階1〜3より前の方式です。
-
-
-この処理はsim専用です。`config.MODE = "sim"`にして、先に`basic_cspsa.py`で
-`W_phase_final.pth`と`classifier_final.pth`を作成してください。
-
-最新のsim結果を使う場合：
-
-```powershell
-uv run python c-SPSA\scripts\optimize_pixels.py
-```
-
-元のsim結果を明示する場合：
-
-```powershell
-uv run python c-SPSA\scripts\optimize_pixels.py c-SPSA\results\<sim実行名>
-```
-
-### 処理フロー
-
-1. 学習済みTPとTMから学習・検証・最終テスト特徴を取得
-2. Optuna TPEで目標精度を満たす最小入力数`N_in`を探索
-3. `N_in`を固定し、ランダムマスクの精度寄与から候補座標を作成
-4. BayesianRidge代理モデルとUCBで座標マスクを逐次提案
-5. 探索に使っていないMNIST公式テストデータで最終評価
-
-テストデータは最終評価だけに使われ、TPE・座標探索には使われません。候補ごとに
-MLPを学習し直しますが、TPは更新しません。
-
-ここでTPを更新しないのは、全ピクセル候補を同じ光学条件で比較するためです。
-候補ごとにTPも学習し直したい場合は、次節の`--joint-tp`を使います。
-いずれの場合も、推奨座標を使う本実験では`basic_cspsa.py`を実行し、
-TPとMLPを最初から再学習します。
-
-出力先：
-
-```text
-c-SPSA/results/pixel_optimization_Nslm..._<日時>/
-├── execution_log.txt
-└── recommended_config.txt
-```
-
-以降の評価・再学習コマンドはこのディレクトリのログから、元TP、入力数、座標、
-MLP構成を自動読取します。座標をconfig.pyへ貼り付ける必要はありません。
-
-## 旧方式：TPを固定しない最適化（--joint-tp）
-
-既定の最適化は学習済みTPを固定します。`--joint-tp`を付けると、候補ピクセルごとに
-TPとMLPをc-SPSAで学習し直します。
-
-```powershell
-uv run python c-SPSA\scripts\optimize_pixels.py --joint-tp
-```
-
-`config.PIXEL_JOINT_TP = True`にすると既定で有効になります。その状態で1回だけ
-TP固定に戻すには`--no-joint-tp`を付けます。
-
-### 2つのモードの違い
-
-| | 既定（TP固定） | `--joint-tp`（TP非固定） |
-|---|---|---|
-| 候補の評価 | 撮影済み特徴プールの列を抜き出してMLPだけ再学習 | 候補ごとに`basic_cspsa.py`1回分のc-SPSA学習 |
-| 撮影枚数 | 探索全体で1回だけ | 1候補あたり`2 × 訓練枚数 × エポック数 + 検証枚数` |
-| 候補間で共通なもの | TP・クラスタ分割・光学条件のすべて | 初期TPとクラスタ分割のみ |
-| 1候補の所要時間 | 約2秒 | 約1.9分（既定設定・sim・CPU実測） |
-
-`--joint-tp`でも初期TPは`INITIAL_PHASE_SEED`から生成されるため全候補で同一で、
-クラスタ分割も一致します。候補間の差はマスクと、そのマスクが生む損失を通じた
-c-SPSAの軌跡だけです。`PIXEL_JOINT_TP_MODEL_SEED`がMLP初期化・バッチ順序・
-SPSA摂動符号を固定します。
-
-### 入力ファイル
-
-`--joint-tp`は**過去の実行結果に一切依存しません**。読み込むのは次の2つだけで、
-MLP構成は`config.py`の`CLASSIFIER_HIDDEN_DIMS`・`CLASSIFIER_DROPOUT`から取ります。
-
-| 入力 | 場所 |
-|---|---|
-| 実測透過行列 | `c-SPSA/data/TM/real_TM_*.npy`、`imag_TM_*.npy` |
-| MNIST | `c-SPSA/data/MNIST/`（自動取得） |
-
-結果ディレクトリを引数に渡しても使用せず、その旨をログに出します。TP固定時は
-`W_phase_final.pth`と`classifier_final.pth`が必要なので、この点が大きく違います。
-
-座標探索の候補プールへ優先的に入れる座標も持ちません。TP固定時は
-`PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT`で元の学習座標を優遇しますが、これは
-学習済みTPがまさにその座標を使って学習されており、TPがその座標に適応して
-いることが根拠です。候補ごとにTPを学習し直す場合はその根拠が成り立たず、
-元の座標が乱数で選ばれていた場合は「ある1回の実行で引かれた乱数」への依存を
-持ち込むことになります。
-
-### 専用の探索規模
-
-1候補の計算量が3桁変わるため、探索規模はTP固定時と共有せず
-`PIXEL_JOINT_TP_*`で別に指定します。
-
-| 設定 | 既定値 | 対応するTP固定時の設定 |
-|---|---|---|
-| `PIXEL_JOINT_TP_TRIALS` | 40 | `PIXEL_SEARCH_TRIALS` (200) |
-| `PIXEL_JOINT_TP_MASK_SEEDS` | `(100,)` | `PIXEL_SEARCH_MASK_SEEDS` (3個) |
-| `PIXEL_JOINT_TP_FREQUENCY_MASKS` | 96 | `PIXEL_COORD_FREQUENCY_MASKS` (128) |
-| `PIXEL_JOINT_TP_BO_INITIAL_MASKS` | 24 | `PIXEL_COORD_BO_INITIAL_MASKS` (48) |
-| `PIXEL_JOINT_TP_BO_TRIALS` | 64 | `PIXEL_COORD_BO_TRIALS` (100) |
-| `PIXEL_JOINT_TP_CANDIDATE_POOL_SIZE` | 1024 | `PIXEL_COORD_CANDIDATE_POOL_SIZE` (1024) |
-| `PIXEL_JOINT_TP_PROPOSAL_POOL_SIZE` | 1024 | `PIXEL_COORD_PROPOSAL_POOL_SIZE` (1024) |
-
-候補学習そのものの条件は次で決めます。1候補の計算量を下げて候補数を稼ぐため、
-通常学習（5エポック・300枚/クラス）より軽くしてあります。座標探索で必要なのは
-候補の順位であり、絶対精度は最終的に`basic_cspsa.py`で測り直すためです。
-
-| 設定 | 既定値 | 通常学習の対応値 |
-|---|---|---|
-| `PIXEL_JOINT_TP_EPOCHS` | 5 | `EPOCHS` (5) |
-| `PIXEL_JOINT_TP_TRAIN_SIZE_PER_CLASS` | 150 | `TRAIN_SIZE_PER_CLASS` (300) |
-| `PIXEL_JOINT_TP_VALIDATION_SIZE_PER_CLASS` | 100 | — |
-| `PIXEL_JOINT_TP_TEST_SIZE_PER_CLASS` | 100 | `TEST_SIZE_PER_CLASS` (300) |
-| `PIXEL_JOINT_TP_BATCH_SIZE` | `BATCH_SIZE` (16) | `BATCH_SIZE` (16) |
-| `PIXEL_JOINT_TP_ACCURACY_THRESHOLD` | 0.90 | `PIXEL_SEARCH_ACCURACY_THRESHOLD` (0.95) |
-
-目標精度を分けているのは、到達できる精度が評価方法で違うためです。TP固定時は
-撮影済み特徴に対してMLPだけを最大100エポック学習しますが、`--joint-tp`では
-光学位相ごと`PIXEL_JOINT_TP_EPOCHS`回しか学習しません。届かない値にすると
-全試行がペナルティ値になり、TPEが入力数を絞れなくなります。
-
-候補評価回数は既定で`40×1 + (96+24+64) + 1 = 225回`、1候補
-`2×600×5 + 400 = 6,400`撮影です。実行開始時に候補評価回数・1候補あたりの
-撮影枚数・合計撮影枚数がログに出るので、本実行前に必ず確認してください。
-探索中は`[COORD]`と`[TPE]`の各行末に`[12/225 平均115s 残り6.8h]`の形で
-進捗と残り時間の見積もりが表示されます。
-
-### 実測値と時間の見積もり
-
-SLM=CCD=128px・4クラス・実測TM・CPU（16スレッド）で測定した値です。
-
-```text
-1候補 = 2 × 訓練枚数 × エポック数 + 検証枚数 [撮影]
-1撮影 ≈ 18 ms
-```
-
-既定設定では1候補6,400撮影・約115秒、225候補で**約7.2時間**です。
-エポック数は所要時間にほぼ比例します。
-
-| エポック | 訓練150枚/クラス | 訓練300枚/クラス |
-|---|---|---|
-| 3 | 4.5時間 | 8.6時間 |
-| 5（既定） | **7.2時間** | 14.0時間 |
-| 10 | 14.0時間 | 1.1日 |
-| 20 | 1.1日 | 2.3日 |
-
-`PIXEL_JOINT_TP_ACCURACY_THRESHOLD`はこの到達精度から決めます。
-**3エポック**・訓練150枚/クラスでランダムマスクを評価した結果は次のとおりでした。
-
-| `N_in` | 120 | 72 | 24 | 8 |
-|---|---|---|---|---|
-| 検証精度 | 92.25% | 93.00% | 81.00% | 75.75% |
-
-入力数による差ははっきり出ており、72画素付近で飽和します。到達できるのは
-93%程度なので、TP固定時の`PIXEL_SEARCH_ACCURACY_THRESHOLD = 0.95`をそのまま
-使うと全試行がペナルティ値になり、TPEが入力数を絞れなくなります。
-
-既定の5エポックではこれより高い精度に届くため、`0.90`はやや緩い設定です。
-その分、より少ない入力数が推奨されやすくなります。推奨入力数が想定より
-小さく出た場合は、ログの`[TPE]`行で実際に到達している精度を確認し、
-最高値の97〜98%程度を目安に引き上げてください。
-
-### データの分け方
-
-候補学習は毎エポック訓練データを引き直すため、「学習に使われうる画像」と
-検証画像が重ならないよう、MNIST訓練データの各クラス末尾
-`PIXEL_JOINT_TP_VALIDATION_SIZE_PER_CLASS`枚を検証用に取り置き、
-残りを学習の母集団としています。最終テストにはMNIST公式テストデータを使い、
-探索中は参照しません。
-
-### 注意点
-
-`--joint-tp`では候補の評価値にc-SPSAの学習ばらつきがそのまま乗ります。
-`pixel_comparison_real_and_simulation.xlsx`では、初期TPシード・クラスタ分割・
-座標をすべて同一にしたsim5回でもテスト精度の標本標準偏差が0.57ポイントあり、
-これは最適化座標とランダム座標の差（sim で1.02ポイント）と同じオーダーです。
-
-多数の候補から最高検証精度を選ぶと、良い座標ではなく、たまたま学習が
-うまくいった候補を拾う可能性があります。候補数を増やす前に、
-`PIXEL_JOINT_TP_MASK_SEEDS`を複数にして候補ごとの平均を取り、
-`PIXEL_JOINT_TP_VALIDATION_SIZE_PER_CLASS`を増やして検証精度の揺れを
-小さくしてください。どちらも評価回数に比例して時間が増えます。
-
-また、探索が推奨する入力数はクラス数以上に制限されます。`basic_cspsa.py`が
-クラス数未満の入力数を扱えないためで、`PIXEL_SEARCH_MIN_INPUT_NODES`が
-それより小さい場合は自動で引き上げ、ログに記録します。
-
 ## 検証：最適化座標とランダム座標の比較（compare_pixel_coordinates.py）
 
 推奨座標が本当に効くのかを確かめる検証フェーズ用です。1回の実行で
@@ -603,7 +401,9 @@ SLM=CCD=128px・4クラス・実測TM・CPU（16スレッド）で測定した�
 uv run python c-SPSA\scripts\compare_pixel_coordinates.py c-SPSA\results\<最適化結果>
 ```
 
-`--repeats N`で、`COMPARISON_TRIALS`の先頭N試行だけを使います。
+`--repeats N`で、`COMPARISON_TRIALS`の先頭N試行だけを使います。止まった場合は
+`--resume <比較の結果フォルダ>`で、済んだ学習を飛ばして続きから再開します。
+座標を最適化したときと学習条件（エポック数など）が違うと警告します。
 
 実機で比較する場合は`--mode real`を付けます。
 
@@ -628,14 +428,17 @@ uv run python c-SPSA\scripts\compare_pixel_coordinates.py c-SPSA\results\<最適
 
 TPとMLPはどちらの条件でも固定せず、毎回初期化して`basic_cspsa.py`と同じ
 条件で学習します。学習の乱数を試行番号で揃えているため、同じ試行番号どうしを
-引き算した「対応のある差」も集計されます。これは学習の確率性の影響を打ち消して
-座標の効果だけを見る指標です。
+引き算した「対応のある差」も集計されます。学習の出発点（初期TP・MLPの初期値・乱数）を
+揃えて比べる指標ですが、学習が進むと2条件の乱数の使われ方はずれていくので、学習の
+確率性を完全に打ち消すものではありません。差の大きさは標準誤差と合わせて読んでください。
 
 ### 出力
 
 ```text
 c-SPSA/results/coordinate_comparison_Nslm..._<日時>/
-├── execution_log.txt     # 全試行の端末出力
+├── execution_log.txt     # 全試行の端末出力（再開すると追記）
+├── settings.json         # 学習条件・試行・最適化結果（再開のときに照合）
+├── runs.jsonl            # 1回の学習ごとの記録（再開用）
 ├── summary.csv           # 試行ごとの1行（精度、クラス別精度、シード、所要時間）
 ├── summary.txt           # 条件ごとの平均・標準偏差・標準誤差・対応のある差
 ├── excel/                # Excelでグラフにしやすい集計（README.txt付き）
@@ -658,134 +461,41 @@ sim と real は別々に実行し、`excel/comparison_summary.csv`の行を1つ
 1試行約6.3時間で**約5日**になります。
 透過行列の読み込みとMNISTの走査は最初の1回だけです。
 
-## 旧方式：座標最適化の精度を高める（optimize_pixels.py）
+## 通常学習：basic_cspsa.py
 
-「精度」には、最高検証精度を上げることと、別データ・別MLP初期値でも再現する
-座標を得ることの2つがあります。後者を優先し、まず検証データと評価回数を増やして
-から探索範囲を広げてください。
+simでconfigの座標設定を使う場合：
 
-### 各パラメータの効果
+```powershell
+uv run python c-SPSA\scripts\basic_cspsa.py --mode sim
+```
 
-| 設定 | 精度・探索への効果 | 処理時間への影響 |
+- `MLP_PIXEL_INDICES = None`：`MLP_INPUT_PIXELS`個をランダム選択
+- `MLP_PIXEL_INDICES = (...)`：指定座標を使用
+- TPは毎回初期化し、c-SPSAで更新
+- MLPはAdamで同時学習
+
+結果は`c-SPSA/results/<mode>_Nslm..._<日時>/`へ保存されます。主な出力は
+`execution_log.txt`、`W_phase_final.pth`、`classifier_final.pth`、学習曲線、
+混同行列、選択画素、クラス別CCD平均強度です。
+
+`class_intensity_distributions.html`では各画素にカーソルを合わせると、CCD座標と
+正規化後のクラス平均強度を確認できます。PNGは静止画です。
+
+## 旧方式：optimize_pixels.py
+
+段階1〜3より前の方式です。比較や再現のために残しています。新しく最適化する場合は
+段階1〜3を使ってください。
+
+| モード | コマンド | 候補の評価 |
 |---|---|---|
-| `PIXEL_SEARCH_TRIALS` | 入力数`N_in`を細かく探索 | `+1`でMLP学習が`MASK_SEEDS`数だけ増える |
-| `PIXEL_SEARCH_MASK_SEEDS` | TPE評価と最終評価のMLP初期値依存を低減 | シードを1個追加すると、TPEで`TRIALS`回＋最終評価1回増える |
-| `PIXEL_SEARCH_TRAIN_SIZE_PER_CLASS` | MLP学習が安定 | 訓練バッチ数がほぼ枚数比例で増える。特徴メモリも増える |
-| `PIXEL_SEARCH_VALIDATION_SIZE_PER_CLASS` | 検証精度の刻みと揺れを小さくする | 各epochの検証時間がほぼ枚数比例で増える |
-| `PIXEL_SEARCH_TEST_SIZE_PER_CLASS` | 最終精度の信頼性を上げる | 探索時間は変わらず、特徴取得と最終評価だけ増える |
-| `PIXEL_SEARCH_EPOCHS` | MLPの学習不足を防ぐ | early stopping前なら増えない。上限まで学習する場合はepoch比例 |
-| `PIXEL_SEARCH_EARLY_STOPPING_PATIENCE` | 一時的な停滞で終了するのを防ぐ | 値を増やした分だけ候補ごとのepochが延びる可能性 |
-| `PIXEL_SEARCH_BATCH_SIZE` | 勾配推定の安定性と速度のバランスを変更 | 大きいほど更新回数は減るが、メモリ使用量が増える |
-| `PIXEL_COORD_FREQUENCY_MASKS` | 座標の出現頻度・精度寄与が安定 | `+1`でMLP学習が1回増える。座標品質向上で最優先 |
-| `PIXEL_COORD_CANDIDATE_POOL_SIZE` | 良い座標を候補から落としにくい | MLP学習回数は不変。代理モデルの次元・メモリ・予測時間が増える |
-| `PIXEL_COORD_BO_INITIAL_MASKS` | 代理モデルの初期データが安定 | `+1`でMLP学習が1回増える |
-| `PIXEL_COORD_BO_TRIALS` | BOがより多くのマスクを実測評価 | `+1`でMLP学習が1回増える。座標品質向上で最優先 |
-| `PIXEL_COORD_PROPOSAL_POOL_SIZE` | 各BO反復で比較する未評価候補が増える | MLP学習回数は不変。候補生成・代理予測時間がほぼ候補数比例 |
-| `PIXEL_COORD_UCB_BETA` | 大きいほど未知座標、小さいほど既知の高精度領域を重視 | 評価回数は不変で、時間への影響はほぼない |
-| `PIXEL_COORD_ELITE_FRACTION` | 頻度事前に使う上位マスクの範囲を変更 | 評価回数は不変で、時間への影響はほぼない |
-| `PIXEL_COORD_PRIOR_MIX` | 大きいほど頻度事前、小さいほど一様探索を重視 | 評価回数は不変で、時間への影響はほぼない |
-| `PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT` | 元の学習座標をどれだけ優先するか変更 | 評価回数は不変で、時間への影響はほぼない |
-| `PIXEL_COORD_RANDOM_SEED`, `...MODEL_SEED` | 結果の再現・別シードでの安定性確認 | 1実行の時間は不変。複数回実行すれば実行回数に比例 |
+| TP固定（既定） | `optimize_pixels.py <basic_cspsa.pyのsim結果>` | 学習済みTPで一度だけ撮影した特徴から、MLPだけを学習し直す |
+| TP非固定 | `optimize_pixels.py --joint-tp` | 候補ごとにTPとMLPをc-SPSAで学習し直す（初期TPは`INITIAL_PHASE_SEED`で固定） |
 
-### 処理時間の見積もり
-
-MLPを学習する回数は、概ね次の式で決まります。キャッシュにより同じマスクが出た場合は
-少し減ることがあります。
-
-```text
-入力数TPE      = PIXEL_SEARCH_TRIALS × len(PIXEL_SEARCH_MASK_SEEDS)
-座標探索       = FREQUENCY_MASKS + BO_INITIAL_MASKS + BO_TRIALS
-最終テスト評価 = len(PIXEL_SEARCH_MASK_SEEDS)
-合計           = 上記3項の和
-```
-
-現在の既定値では、`200×3 + 64+24+40 + 3 = 731回`です。実測ログ
-`pixel_optimization_Nslm128_Nccd128_20260829_163526_025116`では、座標探索128回が
-259.8秒、全工程が1360.9秒でした。座標候補1回あたりは平均約2.0秒ですが、実際には
-early stoppingまでのepoch数、CPU/GPU、訓練枚数で変わります。
-
-変更後の概算は、同じPC・データ数なら次で求められます。
-
-```text
-座標探索時間 ≈ 過去ログの1マスク平均時間
-             × (FREQUENCY_MASKS + BO_INITIAL_MASKS + BO_TRIALS)
-```
-
-訓練枚数を2倍にすると1候補の時間も概ね増えますが、early stoppingのepoch数が変わる
-ため厳密な比例にはなりません。まず少数試行を実行し、ログの各`[COORD] ... time=`から
-自分のPCでの平均時間を測ってから大規模設定へ移行してください。
-
-### 推奨：標準設定
-
-現在値より探索を広げつつ、計算量を抑える設定です。
-
-```python
-PIXEL_SEARCH_TRAIN_SIZE_PER_CLASS = 500
-PIXEL_SEARCH_VALIDATION_SIZE_PER_CLASS = 200
-PIXEL_SEARCH_TEST_SIZE_PER_CLASS = 200
-PIXEL_SEARCH_EPOCHS = 150
-PIXEL_SEARCH_EARLY_STOPPING_PATIENCE = 15
-PIXEL_SEARCH_MASK_SEEDS = (100, 200, 300)
-
-PIXEL_COORD_FREQUENCY_MASKS = 128
-PIXEL_COORD_CANDIDATE_POOL_SIZE = 1024
-PIXEL_COORD_BO_INITIAL_MASKS = 48
-PIXEL_COORD_BO_TRIALS = 100
-PIXEL_COORD_ELITE_FRACTION = 0.20
-PIXEL_COORD_UCB_BETA = 1.5
-PIXEL_COORD_PROPOSAL_POOL_SIZE = 1024
-PIXEL_COORD_PRIOR_MIX = 0.6
-PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT = 1.5
-```
-
-座標探索のMLP評価は、現在の`64 + 24 + 40 = 128回`から
-`128 + 48 + 100 = 276回`へ増え、同じ1候補時間なら座標探索は約2.16倍です。
-上記実測の約2.0秒/候補をそのまま使うと約9.3分ですが、この設定では訓練枚数と
-epoch上限も増やすため、実時間はそれより長くなります。全MLP学習回数は
-`600 + 276 + 3 = 879回`で、既定731回の約1.20倍です。
-
-### 推奨：精度優先設定
-
-実行時間より探索の網羅性と安定性を優先する設定です。
-
-```python
-PIXEL_SEARCH_TRAIN_SIZE_PER_CLASS = 1000
-PIXEL_SEARCH_VALIDATION_SIZE_PER_CLASS = 300
-PIXEL_SEARCH_TEST_SIZE_PER_CLASS = 300
-PIXEL_SEARCH_EPOCHS = 200
-PIXEL_SEARCH_EARLY_STOPPING_PATIENCE = 20
-PIXEL_SEARCH_MASK_SEEDS = (100, 200, 300, 400, 500)
-
-PIXEL_COORD_FREQUENCY_MASKS = 512
-PIXEL_COORD_CANDIDATE_POOL_SIZE = 2048
-PIXEL_COORD_BO_INITIAL_MASKS = 128
-PIXEL_COORD_BO_TRIALS = 320
-PIXEL_COORD_ELITE_FRACTION = 0.15
-PIXEL_COORD_UCB_BETA = 2.0
-PIXEL_COORD_PROPOSAL_POOL_SIZE = 4096
-PIXEL_COORD_PRIOR_MIX = 0.6
-PIXEL_COORD_ORIGINAL_PRIOR_WEIGHT = 1.0
-```
-
-座標探索だけで`512 + 128 + 320 = 960回`MLPを学習します。さらに入力数探索は
-`PIXEL_SEARCH_TRIALS × len(PIXEL_SEARCH_MASK_SEEDS)`回なので、現在の200試行なら
-最大1,000回です。全MLP学習回数は`1000 + 960 + 5 = 1965回`で、既定の約2.69倍です。
-同じ約2.0秒/候補でも座標探索だけで約32分ですが、訓練枚数は既定の約3.3倍、
-epoch上限も2倍なので、実際の全工程は数時間規模になる可能性があります。
-
-### 調整の順序
-
-1. `VALIDATION_SIZE_PER_CLASS`を200～300へ増やし、検証精度の揺れを減らす
-2. `FREQUENCY_MASKS`と`BO_TRIALS`を増やす
-3. `PROPOSAL_POOL_SIZE`を増やす（MLP評価回数を増やさず改善しやすい）
-4. 評価数と一緒に`CANDIDATE_POOL_SIZE`を広げる
-5. 探索が局所化するなら`UCB_BETA`を上げ、頻度事前が強すぎるなら`PRIOR_MIX`を下げる
-
-単一の探索結果だけで決めず、`PIXEL_COORD_RANDOM_SEED`と
-`PIXEL_COORD_MODEL_SEED`を変えて複数回実行し、推奨座標の重なりと未使用テスト精度を
-比較してください。現在の実装は各候補マスクを1つのMLPシードで評価するため、探索中の
-最高検証精度には選択バイアスが含まれます。最終テスト精度を見て探索条件を選び直すと、
-テストデータも事実上探索へ使うことになるため避けてください。
+ピクセル数をOptuna TPEで、座標を頻度事前＋BayesianRidge-UCBで探索し、結果を
+`pixel_optimization_Nslm..._<日時>/`の`execution_log.txt`と`recommended_config.txt`に
+保存します。探索の規模は`PIXEL_SEARCH_*`・`PIXEL_COORD_*`（TP固定）と
+`PIXEL_JOINT_TP_*`（TP非固定）で設定します。`--joint-tp`の学習条件は段階1〜3と同じ
+（20エポックなど）なので、1候補に約15.6分（CPU）かかります。
 
 ## 最適化座標とランダム座標の公平な比較
 
@@ -840,8 +550,9 @@ Pythonが`intensity.npy`を見つけられずタイムアウトします。SLM�
 - 初期TPシードとクラスタ分割ID
 - 学習・評価結果、例外、実行時間、終了コード
 
-`recommended_config.txt`には最適化結果と、その結果を使ってsim・realで再学習する
-2種類のコマンドを保存します。
+段階1・2の結果フォルダには、さらに`settings.json`（学習条件・試行・探索の規模）と、
+1回の学習ごとの記録（`runs.jsonl`、`evaluations.jsonl`など）を保存します。
+`--resume`で再開するときは`settings.json`と今の設定を照合し、違えば止まります。
 
 ## 位相確認とSphinx
 

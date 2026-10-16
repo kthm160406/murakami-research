@@ -25,10 +25,11 @@ TP固定（:class:`CachedFeatureEvaluator`）
 TP非固定（:class:`JointTpEvaluator`）
 -------------------------------------
 候補ごとに :class:`~modules_basic.trainer.Trainer` を作り、
-``basic_cspsa.py`` 1回分と同じc-SPSA学習を行う。初期TPは
-:data:`~modules_basic.config.INITIAL_PHASE_SEED` から生成されるため全候補で
-共通で、クラスタ分割も一致する。候補間の差はマスクと、そのマスクが生む損失を
-通じたc-SPSAの軌跡だけになる。
+``basic_cspsa.py`` 1回分と同じc-SPSA学習を行う。初期TPと学習の乱数は試行
+（:class:`~modules_basic.trials.Trial`）で決まり、同じ試行なら全候補で共通なので、
+クラスタ分割も一致する。候補間の差はマスクと、そのマスクが生む損失を通じた
+c-SPSAの軌跡だけになる（旧来の入口 :meth:`JointTpEvaluator.evaluate` は
+:data:`~modules_basic.config.INITIAL_PHASE_SEED` の初期TPを使う）。
 
 .. warning::
    1候補あたりの撮影枚数は ``2 × 訓練枚数 × エポック数 + 検証枚数`` になる。

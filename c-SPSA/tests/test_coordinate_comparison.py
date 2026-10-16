@@ -66,6 +66,7 @@ def patched_sim_config(results_root: Path, tm_dir: Path):
         "DEVICE": torch.device("cpu"),
         "RESULTS_ROOT": results_root,
         "TM_DIR": tm_dir,
+        "ALLOW_RANDOM_TM": True,
         "SLM_SIZE": SLM_SIZE,
         "CCD_SIZE": SLM_SIZE,
         "NUM_CLASSES": NUM_CLASSES,
@@ -124,6 +125,7 @@ class CoordinateComparisonTest(unittest.TestCase):
                     pixel_optimization_results=optimization_dir,
                     mode=None,
                     repeats=repeats,
+                    resume=None,
                 )
                 compare_pixel_coordinates.main(args, comparison_dir)
 
@@ -193,9 +195,51 @@ class CoordinateComparisonTest(unittest.TestCase):
             with patched_sim_config(root / "results", root / "tm"):
                 args = SimpleNamespace(
                     pixel_optimization_results=root / "opt", mode=None,
-                    repeats=len(config.COMPARISON_TRIALS) + 1)
+                    repeats=len(config.COMPARISON_TRIALS) + 1, resume=None)
                 with self.assertRaises(ValueError):
                     compare_pixel_coordinates.main(args, root / "cmp")
+
+
+class CoordinateComparisonResumeTest(unittest.TestCase):
+    def test_resume_skips_finished_runs(self):
+        """途中で止まった比較を再開すると、済んだ学習を繰り返さずに最後まで進む。"""
+        with TemporaryDirectory() as temporary_dir:
+            root = Path(temporary_dir)
+            with patched_sim_config(root / "results", root / "tm"):
+                (root / "tm").mkdir(parents=True)
+                optimization_dir = write_optimization_log(root / "results" / "opt")
+                comparison_dir = compare_pixel_coordinates.create_comparison_dir()
+                args = SimpleNamespace(pixel_optimization_results=optimization_dir,
+                                       mode=None, repeats=2, resume=None)
+                original = compare_pixel_coordinates.run_training_experiment
+                calls = []
+
+                def stop_after_three(*a, **k):
+                    if len(calls) == 3:
+                        raise KeyboardInterrupt
+                    calls.append(1)
+                    return original(*a, **k)
+
+                with mock.patch.object(compare_pixel_coordinates,
+                                       "run_training_experiment", stop_after_three):
+                    with self.assertRaises(KeyboardInterrupt):
+                        compare_pixel_coordinates.main(args, comparison_dir)
+                self.assertFalse((comparison_dir / "summary.csv").exists())
+
+                resumed = []
+
+                def count(*a, **k):
+                    resumed.append(1)
+                    return original(*a, **k)
+
+                args.resume = comparison_dir
+                with mock.patch.object(compare_pixel_coordinates,
+                                       "run_training_experiment", count):
+                    compare_pixel_coordinates.main(args, comparison_dir)
+                with (comparison_dir / "summary.csv").open(encoding="utf-8") as handle:
+                    rows = list(csv.DictReader(handle))
+        self.assertEqual(len(resumed), 1)
+        self.assertEqual(len(rows), 4)
 
 
 if __name__ == "__main__":

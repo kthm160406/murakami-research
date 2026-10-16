@@ -49,6 +49,7 @@ def small_sim(root: Path, *script_modules, **overrides):
         "DEVICE": torch.device("cpu"),
         "RESULTS_ROOT": root / "results",
         "TM_DIR": root / "tm",
+        "ALLOW_RANDOM_TM": True,
         "SLM_SIZE": SLM_SIZE,
         "CCD_SIZE": SLM_SIZE,
         "NUM_CLASSES": NUM_CLASSES,

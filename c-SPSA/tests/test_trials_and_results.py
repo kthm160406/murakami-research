@@ -17,7 +17,8 @@ sys.path.insert(0, str(PROJECT_DIR))
 from modules_basic import config  # noqa: E402
 from modules_basic.clustering import build_clusters, cluster_partition_id  # noqa: E402
 from modules_basic.datasets import indices_by_class  # noqa: E402
-from modules_basic.optics import OpticalSystem  # noqa: E402
+from modules_basic.optics import OpticalSystem, measured_tm_id  # noqa: E402
+from modules_basic.spsa import cluster_perturbation  # noqa: E402
 from modules_basic.result_files import (  # noqa: E402
     append_jsonl,
     describe,
@@ -25,6 +26,7 @@ from modules_basic.result_files import (  # noqa: E402
     prepare_settings,
     read_jsonl,
     write_excel_csv,
+    write_excel_readme,
 )
 from modules_basic.trainer import Trainer  # noqa: E402
 from modules_basic.trials import check_trial_groups, make_trials  # noqa: E402
@@ -73,13 +75,34 @@ class ResultFilesTest(unittest.TestCase):
         text = raw.decode("utf-8-sig")
         self.assertEqual(text, "ピクセル数,平均[%],合格(1/0)\r\n4,91.236,1\r\n12,,0\r\n")
 
-    def test_truncated_last_line_is_ignored(self):
+    def test_truncated_last_line_is_removed_before_appending(self):
+        """途中で切れた最終行を取り除くので、その後の追記と読み込みが壊れない。"""
         with TemporaryDirectory() as directory:
             path = Path(directory) / "runs.jsonl"
             append_jsonl(path, {"a": 1})
             with path.open("a", encoding="utf-8") as handle:
                 handle.write('{"a": ')
             self.assertEqual(read_jsonl(path), [{"a": 1}])
+            append_jsonl(path, {"a": 2})
+            self.assertEqual(read_jsonl(path), [{"a": 1}, {"a": 2}])
+
+    def test_excel_readme_uses_single_crlf(self):
+        with TemporaryDirectory() as directory:
+            write_excel_readme(Path(directory), [("a.csv", "中身", "グラフ")])
+            raw = (Path(directory) / "README.txt").read_bytes()
+        self.assertIn(b"\r\n", raw)
+        self.assertNotIn(b"\r\r\n", raw)
+
+    def test_missing_measured_tm_stops_unless_allowed(self):
+        """実測TMが無ければ止める。ランダムTMを許可したときだけ "random" になる。"""
+        with TemporaryDirectory() as directory:
+            with mock.patch.object(config, "TM_DIR", Path(directory)), \
+                    mock.patch.object(config, "ALLOW_RANDOM_TM", False):
+                with self.assertRaises(FileNotFoundError):
+                    measured_tm_id()
+            with mock.patch.object(config, "TM_DIR", Path(directory)), \
+                    mock.patch.object(config, "ALLOW_RANDOM_TM", True):
+                self.assertEqual(measured_tm_id(), "random")
 
     def test_resume_rejects_changed_settings(self):
         with TemporaryDirectory() as directory:
@@ -105,6 +128,15 @@ class InitialPhaseTest(unittest.TestCase):
             expected = torch.rand(8, 8, generator=torch.Generator().manual_seed(seed)) * 2 * math.pi
             self.assertTrue(torch.equal(trainer.W, expected))
             self.assertEqual(trainer.initial_phase_seed, seed)
+
+    def test_spsa_signs_come_from_the_cpu_generator(self):
+        """SPSAの摂動符号はCPUの乱数で引く（GPU機でもCPU機と同じ道筋になる）。"""
+        torch.manual_seed(5)
+        delta = cluster_perturbation((4, 4), [0, 3, 7, 9], torch.device("cpu"))
+        torch.manual_seed(5)
+        expected = (torch.randint(0, 2, (4,)) * 2 - 1).float()
+        self.assertTrue(torch.equal(delta.flatten()[[0, 3, 7, 9]], expected))
+        self.assertEqual(int(delta.abs().sum()), 4)
 
     def test_cluster_partition_of_trial_1_is_unchanged(self):
         """128pxでも、試行1のクラスタ分割は前タームと同じ（ID 230404e888713010）。"""
