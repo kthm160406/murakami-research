@@ -14,7 +14,11 @@ API リファレンス
    spsa
    classifier
    pixel_selection
+   trials
+   result_files
    mask_evaluators
+   pixel_count_search
+   coordinate_search_pipeline
    pixel_optimization
    coordinate_optimization
    optimization_result

@@ -59,6 +59,25 @@ from .pixel_selection import split_into_class_groups
 from .trainer import Trainer
 
 
+@dataclass(frozen=True)
+class TrialResult:
+    """1つのマスクを1つの試行で学習した結果。
+
+    Attributes:
+        trial_index (int): 試行番号。
+        validation_accuracy (float): 検証精度（0〜1）。
+        test_accuracy (float or None): テスト精度（0〜1）。測っていなければ ``None``。
+        cluster_partition_id (str): その試行の初期TPから作ったクラスタ分割の識別子。
+        seconds (float): 学習と評価にかかった秒数。
+    """
+
+    trial_index: int
+    validation_accuracy: float
+    test_accuracy: float | None
+    cluster_partition_id: str
+    seconds: float
+
+
 def _normalized_columns(columns):
     """マスクを昇順・重複なしのタプルへそろえる。"""
     if isinstance(columns, torch.Tensor):
@@ -233,23 +252,29 @@ class JointTpSettings:
 class JointTpEvaluator:
     """候補マスクごとにTPとMLPをc-SPSAで学習し直して評価する。
 
-    初期TPは :data:`~modules_basic.config.INITIAL_PHASE_SEED` から作られるため
-    全候補で共通になる。クラスタ分割も初期TPから決まるので、最初の候補で
-    計算した分割を以降の候補で再利用する（KMeansの再計算を省くだけで、
-    結果は毎回計算した場合と同一）。
+    評価の入口は2種類ある。
+
+    * :meth:`evaluate_trial` — 試行（:class:`~modules_basic.trials.Trial`）ごとに
+      初期TPと学習の乱数を変える。ピクセル数・座標の最適化はこちらを使う
+    * :meth:`evaluate` / :meth:`evaluate_with_test` — 初期TPを
+      :data:`~modules_basic.config.INITIAL_PHASE_SEED` に固定する従来の入口
+      （``optimize_pixels.py --joint-tp`` のTPE探索が使う）
+
+    クラスタ分割は初期TPから決まるので、初期TPシードごとに最初の1回だけ計算し、
+    以降はその結果を再利用する（KMeansの再計算を省くだけで、結果は同じ）。
 
     Args:
         optical (~modules_basic.optics.OpticalSystem): 探索中ずっと開いたままの光学系。
         train_dataset: MNIST訓練セット。
-        train_index_map (dict[int, list[int]]): クラス別インデックス。
+        train_index_map (dict[int, list[int]]): クラス別インデックス（学習の母集団）。
         validation_images (torch.Tensor): 候補の良否を決める検証画像。
         validation_labels (torch.Tensor): 検証ラベル。
-        test_images (torch.Tensor): 探索完了後にだけ使うテスト画像。
+        test_images (torch.Tensor): 探索の判断に使わないテスト画像。
         test_labels (torch.Tensor): テストラベル。
         hidden_dims (tuple[int, ...]): MLPの隠れ層構成。
         dropout (float): MLPのDropout率。
         settings (JointTpSettings): 候補学習の条件。
-        planned_evaluations (int, optional): 予定している候補評価回数。
+        planned_evaluations (int, optional): 予定している学習回数。
             残り時間の見積もり表示だけに使う。
     """
 
@@ -273,9 +298,9 @@ class JointTpEvaluator:
         self.settings = settings
         self.planned_evaluations = planned_evaluations
 
-        #: 最初の候補学習で確定するクラスタ分割。以降は再利用する。
-        self.clusters = None
-        #: クラスタ分割の識別子。``basic_cspsa.py`` のログと突き合わせる。
+        #: 初期TPシード → クラスタ分割。初期TPごとに最初の学習で確定する。
+        self._clusters = {}
+        #: 直近の学習で使ったクラスタ分割の識別子。
         self.cluster_partition_id = None
 
         self._completed = 0
@@ -294,11 +319,11 @@ class JointTpEvaluator:
             f"学習{self.settings.train_size_per_class * config.NUM_CLASSES}枚 / "
             f"検証{len(self.validation_labels)}枚 / "
             f"テスト{len(self.test_labels)}枚 / "
-            f"1候補{self.settings.shots_per_mask()}撮影）"
+            f"1回{self.settings.shots_per_mask()}撮影）"
         )
 
     def progress_note(self):
-        """完了数・1候補あたり平均時間・残り時間の見積もりを返す。"""
+        """完了数・1回あたり平均時間・残り時間の見積もりを返す。"""
         if self._completed == 0:
             return ""
         mean_seconds = self._elapsed_total / self._completed
@@ -311,29 +336,39 @@ class JointTpEvaluator:
             note += f" 残り約{remaining * mean_seconds / 3600:.1f}h"
         return note + "]"
 
-    def _train(self, columns, seed):
-        """1つのマスクでTPとMLPをc-SPSA学習し、学習後のTrainerを返す。"""
+    def _train(self, columns, seed, phase_seed=None):
+        """1つのマスクでTPとMLPをc-SPSA学習し、学習後のTrainerを返す。
+
+        Args:
+            columns: MLPへ入力するCCD画素。
+            seed (int): 学習の乱数シード。
+            phase_seed (int, optional): 初期TPのシード。省略すると
+                :data:`~modules_basic.config.INITIAL_PHASE_SEED`。
+        """
+        if phase_seed is None:
+            phase_seed = config.INITIAL_PHASE_SEED
         seed_everything(seed)
         trainer = Trainer(
             self.optical,
             self.train_dataset,
             self.train_index_map,
             class_pixels=split_into_class_groups(columns),
-            clusters=self.clusters,
+            clusters=self._clusters.get(phase_seed),
             hidden_dims=self.hidden_dims,
             dropout=self.dropout,
             train_size_per_class=self.settings.train_size_per_class,
             batch_size=self.settings.batch_size,
+            initial_phase_seed=phase_seed,
             save_figures=False,
             verbose=False,
         )
-        if self.clusters is None:
-            self.clusters = trainer.clusters
-            self.cluster_partition_id = trainer.cluster_partition_id
+        if phase_seed not in self._clusters:
+            self._clusters[phase_seed] = trainer.clusters
             print(
-                f"[JOINT] 初期TPシード={config.INITIAL_PHASE_SEED}  "
-                f"クラスタ分割ID: {self.cluster_partition_id}"
+                f"[JOINT] 初期TPシード={phase_seed}  "
+                f"クラスタ分割ID: {trainer.cluster_partition_id}"
             )
+        self.cluster_partition_id = trainer.cluster_partition_id
         trainer.run(self.settings.epochs)
         return trainer
 
@@ -352,28 +387,50 @@ class JointTpEvaluator:
             correct += (predictions == batch_labels).sum().item()
         return correct / len(labels)
 
-    def evaluate(self, columns, seed, label=""):
-        """マスクの検証精度（0～1）を返す。"""
-        accuracy, _ = self._evaluate(columns, seed, with_test=False)
-        return accuracy
-
-    def evaluate_with_test(self, columns, seed, label=""):
-        """検証精度と、探索未使用テストデータでの精度を返す。"""
-        return self._evaluate(columns, seed, with_test=True)
-
-    def _evaluate(self, columns, seed, with_test):
-        columns = _normalized_columns(columns)
+    def _run(self, columns, seed, phase_seed, with_test):
         started = time.perf_counter()
-        trainer = self._train(columns, seed)
+        trainer = self._train(_normalized_columns(columns), seed, phase_seed)
         validation_accuracy = self._accuracy(
             trainer, self.validation_images, self.validation_labels
         )
         test_accuracy = None
         if with_test:
-            test_accuracy = self._accuracy(
+            test_accuracy = float(self._accuracy(
                 trainer, self.test_images, self.test_labels
-            )
-
+            ))
+        elapsed = time.perf_counter() - started
         self._completed += 1
-        self._elapsed_total += time.perf_counter() - started
-        return float(validation_accuracy), test_accuracy
+        self._elapsed_total += elapsed
+        return float(validation_accuracy), test_accuracy, elapsed
+
+    def evaluate_trial(self, columns, trial, *, with_test=False):
+        """マスクを1つの試行（初期TPと学習の乱数）で学習し、精度を返す。
+
+        Args:
+            columns: MLPへ入力するCCD画素。
+            trial (~modules_basic.trials.Trial): 使う試行。
+            with_test (bool): ``True`` ならテスト精度も測る。
+
+        Returns:
+            TrialResult: 検証精度、テスト精度、クラスタ分割ID、秒数。
+        """
+        validation, test, elapsed = self._run(
+            columns, trial.training_seed, trial.phase_seed, with_test
+        )
+        return TrialResult(
+            trial_index=trial.index,
+            validation_accuracy=validation,
+            test_accuracy=test,
+            cluster_partition_id=self.cluster_partition_id,
+            seconds=elapsed,
+        )
+
+    def evaluate(self, columns, seed, label=""):
+        """初期TPを固定したまま、マスクの検証精度（0～1）を返す。"""
+        accuracy, _, _ = self._run(columns, seed, None, with_test=False)
+        return accuracy
+
+    def evaluate_with_test(self, columns, seed, label=""):
+        """初期TPを固定したまま、検証精度とテスト精度を返す。"""
+        accuracy, test_accuracy, _ = self._run(columns, seed, None, with_test=True)
+        return accuracy, test_accuracy

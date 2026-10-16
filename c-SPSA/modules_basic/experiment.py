@@ -79,10 +79,12 @@ def print_class_report(matrix):
 
 
 def run_training_experiment(optical, train_dataset, train_index_map,
-                            test_images, test_labels, *, save_outputs=True):
+                            test_images, test_labels, *, save_outputs=True,
+                            initial_phase_seed=None):
     """TPとMLPを最初から学習し、テスト評価と成果物保存まで行う。
 
-    TPは :data:`~modules_basic.config.INITIAL_PHASE_SEED` から初期化して
+    TPは ``initial_phase_seed``（省略時は
+    :data:`~modules_basic.config.INITIAL_PHASE_SEED`）から初期化して
     c-SPSAで更新し、MLPはAdamで同時に学習する。どちらも固定しない。
     入力CCD座標は :data:`~modules_basic.config.MLP_PIXEL_INDICES` が
     ``None`` ならランダム、値が入っていればその固定座標を使う。
@@ -94,19 +96,34 @@ def run_training_experiment(optical, train_dataset, train_index_map,
         test_images (torch.Tensor): テスト画像。
         test_labels (torch.Tensor): テストラベル。
         save_outputs (bool): ``False`` なら図とチェックポイントを保存しない。
+        initial_phase_seed (int, optional): 初期TPのシード。試行ごとに初期TPを
+            変える比較実験で使う。
 
     Returns:
         ExperimentResult: テスト精度、クラス別精度、クラスタ分割IDなど。
     """
     started = time.perf_counter()
 
+    if initial_phase_seed is None:
+        initial_phase_seed = config.INITIAL_PHASE_SEED
     trainer = Trainer(optical, train_dataset, train_index_map,
+                      initial_phase_seed=initial_phase_seed,
                       save_figures=save_outputs)
     trainer.run(config.EPOCHS)
     print(f"\n[TRAIN] 学習完了: 訓練ベスト精度 {trainer.best_accuracy:.2f}%")
 
     print(f"\n[EVAL] テストデータ {len(test_labels)}枚で評価します")
-    predictions, test_intensity = trainer.predict_with_intensity(test_images)
+    # 実機では1回にMATLABへ送る枚数に時間とメモリの制約があるため、分けて撮影する。
+    predictions = []
+    intensities = []
+    batch = config.PIXEL_JOINT_TP_EVAL_BATCH_SIZE
+    for start in range(0, len(test_labels), batch):
+        batch_predictions, batch_intensity = trainer.predict_with_intensity(
+            test_images[start:start + batch])
+        predictions.append(batch_predictions)
+        intensities.append(batch_intensity.cpu())
+    predictions = torch.cat(predictions)
+    test_intensity = torch.cat(intensities)
     accuracy = 100 * (predictions == test_labels).float().mean().item()
     print(f"[EVAL] テスト精度: {accuracy:.2f}%  "
           f"(訓練ベスト: {trainer.best_accuracy:.2f}%)")
@@ -137,7 +154,7 @@ def run_training_experiment(optical, train_dataset, train_index_map,
             "dropout": trainer.classifier.dropout,
             "num_classes": config.NUM_CLASSES,
             "class_pixels": [pixels.detach().cpu() for pixels in trainer.class_pixels],
-            "initial_phase_seed": config.INITIAL_PHASE_SEED,
+            "initial_phase_seed": trainer.initial_phase_seed,
             "cluster_kmeans_seed": config.CLUSTER_KMEANS_SEED,
             "cluster_partition_id": trainer.cluster_partition_id,
             "mode": config.MODE,
@@ -157,6 +174,6 @@ def run_training_experiment(optical, train_dataset, train_index_map,
         confusion=matrix,
         input_pixels=input_pixels,
         cluster_partition_id=trainer.cluster_partition_id,
-        initial_phase_seed=getattr(config, "INITIAL_PHASE_SEED", None),
+        initial_phase_seed=trainer.initial_phase_seed,
         elapsed_seconds=time.perf_counter() - started,
     )

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import sys
 import threading
+import traceback
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from pprint import pformat
 
@@ -45,11 +47,12 @@ class _TeeStream:
 
 
 @contextmanager
-def tee_console_output(log_path):
+def tee_console_output(log_path, append=False):
     """標準出力・標準エラーを端末へ表示しながらUTF-8ログへ保存する。
 
     Args:
         log_path (pathlib.Path): 作成するログファイルのパス。
+        append (bool): ``True`` なら既存のログの後ろへ書き足す（探索の再開用）。
 
     Yields:
         pathlib.Path: 絶対パスへ変換したログファイルのパス。
@@ -60,7 +63,8 @@ def tee_console_output(log_path):
     original_stderr = sys.stderr
     lock = threading.RLock()
 
-    with log_path.open("w", encoding="utf-8", buffering=1) as log_file:
+    mode = "a" if append else "w"
+    with log_path.open(mode, encoding="utf-8", buffering=1) as log_file:
         sys.stdout = _TeeStream(original_stdout, log_file, lock)
         sys.stderr = _TeeStream(original_stderr, log_file, lock)
         try:
@@ -98,3 +102,37 @@ def print_reproduction_block(command, config_values, notes=None):
             print(f"{continuation_indent}{line}")
     for note in notes or []:
         print(f"[REPRODUCE] {note}")
+
+
+def run_with_log(main, log_path, append=False):
+    """``main()`` を実行し、端末出力・開始/終了時刻・例外をログへ残す。
+
+    Args:
+        main (callable): 引数なしで呼ぶ処理本体。
+        log_path (pathlib.Path): ログファイル。
+        append (bool): ``True`` なら既存のログへ書き足す（再開用）。
+
+    Returns:
+        int: 終了コード。正常終了0、中断130、例外1。
+    """
+    exit_code = 0
+    with tee_console_output(log_path, append=append) as resolved_log_path:
+        started_at = datetime.now().astimezone()
+        print(f"[LOG] 実行ログ: {resolved_log_path}")
+        print(f"[LOG] 開始時刻: {started_at.isoformat(timespec='seconds')}")
+        try:
+            main()
+        except KeyboardInterrupt:
+            exit_code = 130
+            print("\n[ERROR] ユーザー操作により中断されました", file=sys.stderr)
+            traceback.print_exc()
+        except BaseException:
+            exit_code = 1
+            print("\n[ERROR] 例外が発生しました", file=sys.stderr)
+            traceback.print_exc()
+        finally:
+            finished_at = datetime.now().astimezone()
+            elapsed = (finished_at - started_at).total_seconds()
+            print(f"[LOG] 終了時刻: {finished_at.isoformat(timespec='seconds')}")
+            print(f"[LOG] 実行時間: {elapsed:.1f}秒 / 終了コード: {exit_code}")
+    return exit_code

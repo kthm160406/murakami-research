@@ -43,7 +43,12 @@ from modules_basic.coordinate_optimization import (
     evaluate_fixed_mask,
     run_coordinate_bayesian_search,
 )
-from modules_basic.datasets import indices_by_class, load_mnist
+from modules_basic.datasets import (
+    indices_by_class,
+    load_mnist,
+    split_search_data,
+    subset_with_offset,
+)
 from modules_basic.execution_log import tee_console_output
 from modules_basic.mask_evaluators import (
     CachedFeatureEvaluator,
@@ -193,23 +198,6 @@ def find_run_dir(requested):
     return max(candidates, key=lambda directory: directory.stat().st_mtime).resolve()
 
 
-def subset_with_offset(dataset, index_map, start, n_per_class):
-    """各クラスの指定オフセットから重複しないサンプルを取り出す。"""
-    selected = []
-    for class_id in range(config.NUM_CLASSES):
-        candidates = index_map[class_id]
-        end = start + n_per_class
-        if end > len(candidates):
-            raise ValueError(
-                f"クラス{class_id}のサンプル数が不足しています: "
-                f"必要={end}, 利用可能={len(candidates)}"
-            )
-        selected.extend(candidates[start:end])
-    images = torch.stack([dataset[index][0] for index in selected])
-    labels = torch.tensor([dataset[index][1] for index in selected], dtype=torch.long)
-    return images, labels
-
-
 def build_feature_data(phase, optical):
     """固定位相とTMで学習・検証・最終テスト用の全CCD画素特徴を取得する。
 
@@ -275,63 +263,15 @@ def build_feature_data(phase, optical):
 def build_joint_tp_data(settings):
     """TP共同学習モード用に、学習母集団と検証・テスト画像を切り分ける。
 
-    候補ごとのc-SPSA学習は毎エポック訓練データを引き直す。そのため
-    「学習に使われうる画像」と検証画像が重ならないよう、各クラスの末尾を
-    検証用に取り置き、残りを学習の母集団としてTrainerへ渡す。
-    最終テストにはMNIST公式テストデータを使い、探索中は参照しない。
-
-    Args:
-        settings (JointTpSettings): 候補学習の条件。
+    中身は :func:`~modules_basic.datasets.split_search_data`。MNISTの読み込みだけを
+    このスクリプトで行う（テストが ``load_mnist`` を差し替えられるようにするため）。
 
     Returns:
         tuple: ``(train_dataset, search_index_map, validation_images,
         validation_labels, test_images, test_labels)``
     """
     train_dataset, test_dataset = load_mnist()
-    train_index_map = indices_by_class(train_dataset)
-    test_index_map = indices_by_class(test_dataset)
-
-    n_validation = settings.validation_size_per_class
-    search_index_map = {}
-    validation_indices = []
-    for class_id in range(config.NUM_CLASSES):
-        candidates = train_index_map[class_id]
-        if len(candidates) < settings.train_size_per_class + n_validation:
-            raise ValueError(
-                f"クラス{class_id}のMNIST訓練枚数が不足しています: "
-                f"必要={settings.train_size_per_class + n_validation}, "
-                f"利用可能={len(candidates)}"
-            )
-        search_index_map[class_id] = candidates[:len(candidates) - n_validation]
-        validation_indices.extend(candidates[len(candidates) - n_validation:])
-
-    validation_images = torch.stack(
-        [train_dataset[index][0] for index in validation_indices]
-    )
-    validation_labels = torch.tensor(
-        [train_dataset[index][1] for index in validation_indices], dtype=torch.long
-    )
-    test_images, test_labels = subset_with_offset(
-        test_dataset, test_index_map, 0, settings.test_size_per_class
-    )
-
-    n_pool = min(len(indices) for indices in search_index_map.values())
-    print(
-        f"[DATA] 候補学習の母集団: 1クラス{n_pool}枚から毎エポック"
-        f"{settings.train_size_per_class}枚を再サンプリング"
-    )
-    print(
-        f"[DATA] 検証{len(validation_labels)}枚は学習母集団と重複なし / "
-        f"最終テスト{len(test_labels)}枚は探索未使用"
-    )
-    return (
-        train_dataset,
-        search_index_map,
-        validation_images,
-        validation_labels,
-        test_images,
-        test_labels,
-    )
+    return (train_dataset, *split_search_data(train_dataset, test_dataset, settings))
 
 
 def main(args, optimization_results_dir):

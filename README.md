@@ -60,6 +60,9 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 | `MLP_PIXEL_INDICES` | 固定座標。`None`ならランダム |
 | `CLASSIFIER_*` | MLP構造、Dropout、学習率 |
 | `PIXEL_JOINT_TP` | ピクセル最適化で候補ごとにTPを学習し直すか |
+| `TRIAL_*`、`*_TRIALS` | 試行ごとの初期TP・学習の乱数・座標シードと、段階ごとに使う試行 |
+| `PIXEL_COUNT_*` | 段階1の探索範囲の既定値（下限・上限・刻み） |
+| `COORD_*` | 段階2の規模（絞り込み、ベイズ最適化の回数・評価数、最終確認） |
 
 `basic_cspsa.py`の`--mode`と`--pixel-optimization-results`を使うと、`MODE`、
 入力数、座標、MLP構成をその実行だけ自動設定できます。config.py自体は書き換えません。
@@ -69,54 +72,43 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 以下はすべてリポジトリルートで実行します。`<sim学習結果>`と`<最適化結果>`は、
 実行時に表示される`c-SPSA/results/`内のディレクトリ名へ置き換えてください。
 
-### sim：学習・最適化・比較
+### sim：ピクセル数・座標の最適化と比較
 
-1. 環境を準備します。
+詳しくは下の「ピクセル数・座標の最適化（段階1〜3）」の節を参照してください。
+
+1. 環境を準備し、実測TMの2ファイルを`c-SPSA/data/TM/`へ配置します。
 
    ```powershell
    uv sync
    ```
 
-2. `config.py`で実験条件を設定します。少なくとも`SLM_SIZE`、`CCD_SIZE`、
-   `NUM_CLASSES`、データ枚数、`EPOCHS`、`NUM_CLUSTERS`を確認し、最適化座標を
-   まだ使わない最初の学習では`MLP_PIXEL_INDICES = None`にします。
-   `INITIAL_PHASE_SEED`と`CLUSTER_KMEANS_SEED`は、後の比較が終わるまで変更しません。
-   実測TMを使う場合は、対応する2ファイルを`c-SPSA/data/TM/`へ配置します。
+2. `config.py`の`SLM_SIZE`、`CCD_SIZE`、`NUM_CLASSES`、データ枚数、`EPOCHS`、
+   `NUM_CLUSTERS`を確認します。比較が終わるまで`TRIAL_*`と`CLUSTER_KMEANS_SEED`は
+   変更しません。
 
-3. 最適化元となるモデルを学習・テストします。
+3. 段階1：範囲内の全ピクセル数を学習します。複数のPCで範囲を分けられます。
 
    ```powershell
-   uv run python c-SPSA\scripts\basic_cspsa.py --mode sim
+   uv run python c-SPSA\scripts\search_pixel_count.py --min 4 --max 120
    ```
 
-   TPとMLPを新規学習し、`sim_Nslm...`結果ディレクトリを作成します。
-   ログに表示される初期TPシードとクラスタ分割IDも記録されます。
-
-4. 手順3の学習済みTPを使い、MLP入力ピクセル数と座標を最適化します。
+4. 段階1：結果をまとめ、要求精度を当てはめて最適なピクセル数を決めます。
 
    ```powershell
-   uv run python c-SPSA\scripts\optimize_pixels.py c-SPSA\results\<sim学習結果>
+   uv run python c-SPSA\scripts\select_pixel_count.py c-SPSA\results\<段階1の結果> --required-accuracy <要求精度[%]>
    ```
 
-   `pixel_optimization_Nslm...`結果ディレクトリに、推奨ピクセル数、座標、ログ、
-   再学習コマンドが保存されます。この最適化はsim専用です。
-
-5. 推奨座標を使い、TPとMLPを最初から再学習します。
+5. 段階2：決めたピクセル数で座標を最適化します（GPU推奨）。
 
    ```powershell
-   uv run python c-SPSA\scripts\basic_cspsa.py --mode sim --pixel-optimization-results c-SPSA\results\<最適化結果>
+   uv run python c-SPSA\scripts\search_pixel_coordinates.py --input-pixels <ピクセル数>
    ```
 
-6. 同じ入力数・MLP構成、同じ初期TP・クラスタ分割で、座標だけをランダムにして
-   比較実験を行います。
+6. 段階3：最適化座標とランダム座標を比較します。
 
    ```powershell
-   uv run python c-SPSA\scripts\basic_cspsa.py --mode sim --pixel-optimization-results c-SPSA\results\<最適化結果> --random-pixel-coordinates
+   uv run python c-SPSA\scripts\compare_pixel_coordinates.py c-SPSA\results\<段階2の結果>
    ```
-
-7. 手順5と6の`execution_log.txt`で、`クラスタ分割ID`が同一であることを確認してから
-   テスト精度を比較します。IDが異なる場合は`INITIAL_PHASE_SEED`、
-   `CLUSTER_KMEANS_SEED`、`NUM_CLUSTERS`が両実行で同じか確認してください。
 
 ### real：実機で新規学習・比較
 
@@ -168,7 +160,8 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 
 ## コマンド早見表
 
-`<最適化結果>`は`c-SPSA/results/pixel_optimization_...`ディレクトリです。
+`<最適化結果>`は`c-SPSA/results/coordinate_search_...`（段階2）または
+`pixel_optimization_...`（旧方式）のディレクトリです。
 
 | 光学系 | TP | CCD座標 | コマンド |
 |---|---|---|---|
@@ -179,12 +172,105 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 | sim | 新規学習 | 同数のランダム座標 | 上のsimコマンドに`--random-pixel-coordinates`を追加 |
 | real | 新規学習 | 同数のランダム座標 | 上のrealコマンドに`--random-pixel-coordinates`を追加 |
 | sim/real | 新規学習 | 最適化座標とランダム座標を各N回 | `compare_pixel_coordinates.py <最適化結果> --repeats N` |
+| sim | 試行ごとに新規学習 | 範囲内の全ピクセル数 | `search_pixel_count.py --min A --max B` |
+| — | — | 要求精度で最適なピクセル数を選ぶ | `select_pixel_count.py <段階1の結果>... --required-accuracy R` |
+| sim | 候補ごとに新規学習 | 座標の最適化 | `search_pixel_coordinates.py --input-pixels N` |
 
 実際には各スクリプト名の前へ次を付けます。
 
 ```powershell
 uv run python c-SPSA\scripts\<スクリプト名と引数>
 ```
+
+## ピクセル数・座標の最適化（段階1〜3）
+
+候補ごとにTPとMLPを初期状態から学習し直して評価します。学習条件（20エポック、
+訓練1,200枚/エポック、検証・テスト各3,920枚）は本番の`basic_cspsa.py`と同じです。
+
+### 試行
+
+同じ候補を何回か学習し直してばらつきを測ります。試行`i`では、初期TP・学習の乱数・
+座標シードをすべて`i`から決めます（`modules_basic/trials.py`）。同じ候補の中では
+試行ごとに値が変わり、候補どうしでは同じ試行番号に同じ値を使います。
+
+| 段階 | 使う試行（config） | 既定 |
+|---|---|---|
+| 段階1 ピクセル数 | `PIXEL_COUNT_TRIALS` | 1〜30 |
+| 段階2 座標の評価値 | `COORD_EVAL_TRIALS` | 1〜3 |
+| 段階2 最終確認 | `COORD_FINAL_TRIALS` | 31〜40 |
+| 段階3 比較 | `COMPARISON_TRIALS` | 41〜50 |
+
+最終確認と比較には、探索に使っていない試行を使います（重なると実行を止めます）。
+
+### 段階1：ピクセル数（search_pixel_count.py → select_pixel_count.py）
+
+範囲内の全ピクセル数を、全試行で学習します。上限は刻みに乗らなくても必ず含めます。
+要求精度はここでは使いません。
+
+```powershell
+uv run python c-SPSA\scripts\search_pixel_count.py --min 4 --max 120 --step 8
+```
+
+複数のPCで同時に進める場合は、範囲を分けてそれぞれのPCで実行し、結果ディレクトリを
+1台に集めます。1回の学習の時間はピクセル数によらないので、点の数で分ければ均等です。
+
+```powershell
+# PC1
+uv run python c-SPSA\scripts\search_pixel_count.py --min 4 --max 60
+# PC2
+uv run python c-SPSA\scripts\search_pixel_count.py --min 68 --max 120
+```
+
+- 1回の学習はCPU（16スレッド）で約15.6分です。1点30回で約8時間かかります。
+- 1台で複数を同時に動かすと、CPUを取り合うだけで全体はほとんど速くなりません。
+  分けるときは別々のPCで実行してください。1台で動かす場合は`--threads`で
+  スレッド数を分け合います。1プロセスあたり約3GBのメモリを使います。
+- 止まった場合は`--resume <結果ディレクトリ>`で続きから再開します。
+
+全範囲が終わったら、結果をまとめて要求精度を当てはめます。
+
+```powershell
+uv run python c-SPSA\scripts\select_pixel_count.py c-SPSA\results\<PC1の結果> c-SPSA\results\<PC2の結果> --required-accuracy 93.0
+```
+
+- **全試行の検証精度が要求精度以上**のピクセル数を合格とし、それより大きい
+  ピクセル数もすべて合格している最小のピクセル数を選びます。
+- `--required-accuracy`を省くと、集計とExcel用CSVだけを出します（要求精度を決める下見）。
+- 学習条件や試行が違う結果は、まとめずに止めます。
+- 最大のピクセル数でも合格しない場合は、範囲を広げて段階1を追加で実行し、
+  その結果も並べて渡します。
+
+### 段階2：座標（search_pixel_coordinates.py）
+
+```powershell
+uv run python c-SPSA\scripts\search_pixel_coordinates.py --input-pixels 72
+```
+
+| 手順 | 内容 | 規模（config） |
+|---|---|---|
+| 1 | 全画素からランダムなマスクを評価し、候補画素を絞り込む | 各画素約`COORD_SCREEN_APPEARANCES`回、候補`COORD_CANDIDATE_POOL`画素 |
+| 2 | 候補画素の中でベイズ最適化を、乱数を変えて複数回 | `COORD_BO_RUN_SEEDS`の回数 × `COORD_BO_EVALUATIONS`マスク |
+| 3 | 各回の上位マスクの画素で、再度のベイズ最適化 | 各回の上位`COORD_REBO_TOP_PER_RUN`、`COORD_REBO_EVALUATIONS`マスク |
+| 4 | 上位マスクを未使用の試行で学習し直し、平均が最大のものを採用 | `COORD_FINAL_TOP_MASKS`マスク × `COORD_FINAL_TRIALS` |
+
+1つのマスクの評価値は`COORD_EVAL_TRIALS`の試行の検証精度の平均です。既定の規模では
+学習が約4〜5万回になり、GPUの使用を前提にします。止まった場合は
+`--resume <結果ディレクトリ>`で、止めなかった場合と同じ順番のまま続きから再開します。
+結果は`basic_cspsa.py --pixel-optimization-results`と`compare_pixel_coordinates.py`が
+そのまま読めます。
+
+### Excel用CSV
+
+各段階の結果ディレクトリの`excel/`に、Excelで範囲を選ぶだけでグラフにできるCSVを
+出します（BOM付きUTF-8、見出し1行、1列目が横軸、精度は%）。平均の隣に標準偏差と
+標準誤差の列があるので、誤差範囲の「ユーザー設定」でそのまま指定できます。
+ファイルごとの中身とおすすめのグラフは`excel/README.txt`にあります。
+
+| 段階 | 主なファイル |
+|---|---|
+| 1 | `pixel_count_curve.csv`（ピクセル数ごとの精度と合否）、`pixel_count_trials.csv`（全試行） |
+| 2 | `bo_progress.csv`、`run_best.csv`、`run_overlap.csv`、`pixel_selection_map.csv`、`final_candidates.csv`、`screening_distribution.csv` |
+| 3 | `comparison_summary.csv`、`comparison_trials.csv`、`comparison_difference.csv`、`comparison_class.csv` |
 
 ## 通常学習：basic_cspsa.py
 
@@ -206,7 +292,10 @@ uv run python c-SPSA\scripts\basic_cspsa.py --mode sim
 `class_intensity_distributions.html`では各画素にカーソルを合わせると、CCD座標と
 正規化後のクラス平均強度を確認できます。PNGは静止画です。
 
-## 学習後のピクセル数・座標最適化：optimize_pixels.py
+## 旧方式：学習後のピクセル数・座標最適化（optimize_pixels.py）
+
+以下の`optimize_pixels.py`の節は、段階1〜3より前の方式です。
+
 
 この処理はsim専用です。`config.MODE = "sim"`にして、先に`basic_cspsa.py`で
 `W_phase_final.pth`と`classifier_final.pth`を作成してください。
@@ -250,7 +339,7 @@ c-SPSA/results/pixel_optimization_Nslm..._<日時>/
 以降の評価・再学習コマンドはこのディレクトリのログから、元TP、入力数、座標、
 MLP構成を自動読取します。座標をconfig.pyへ貼り付ける必要はありません。
 
-## TPを固定しない最適化：--joint-tp
+## 旧方式：TPを固定しない最適化（--joint-tp）
 
 既定の最適化は学習済みTPを固定します。`--joint-tp`を付けると、候補ピクセルごとに
 TPとMLPをc-SPSAで学習し直します。
@@ -402,8 +491,10 @@ SLM=CCD=128px・4クラス・実測TM・CPU（16スレッド）で測定した�
 全試行を1つの表にまとめます。
 
 ```powershell
-uv run python c-SPSA\scripts\compare_pixel_coordinates.py c-SPSA\results\<最適化結果> --repeats 10
+uv run python c-SPSA\scripts\compare_pixel_coordinates.py c-SPSA\results\<最適化結果>
 ```
+
+`--repeats N`で、`COMPARISON_TRIALS`の先頭N試行だけを使います。
 
 実機で比較する場合は`--mode real`を付けます。
 
@@ -413,11 +504,11 @@ uv run python c-SPSA\scripts\compare_pixel_coordinates.py c-SPSA\results\<最適
 
 | 揃える対象 | 揃え方 |
 |---|---|
-| 初期TP | `INITIAL_PHASE_SEED`から生成。全試行で同一 |
-| クラスタ分割 | 初期TPと`CLUSTER_KMEANS_SEED`から決まるため自動的に同一 |
+| 初期TP | 試行ごとに変える（`COMPARISON_TRIALS`）。同じ試行の2条件では同じ |
+| クラスタ分割 | 初期TPと`CLUSTER_KMEANS_SEED`から決まるため、同じ試行の2条件で同じ |
 | 入力ピクセル数 | 最適化ログの推奨値 |
 | MLP構成 | 隠れ層・Dropout・学習率 |
-| 学習の乱数 | 試行`i`では両条件に同じシード（`--training-seed-base` + i） |
+| 学習の乱数 | 試行ごとに変え、同じ試行の2条件では同じ |
 
 違うのはCCD座標だけです。
 
@@ -437,7 +528,8 @@ TPとMLPはどちらの条件でも固定せず、毎回初期化して`basic_cs
 c-SPSA/results/coordinate_comparison_Nslm..._<日時>/
 ├── execution_log.txt     # 全試行の端末出力
 ├── summary.csv           # 試行ごとの1行（精度、クラス別精度、シード、所要時間）
-├── summary.txt           # 条件ごとの平均・標準偏差・対応のある差
+├── summary.txt           # 条件ごとの平均・標準偏差・標準誤差・対応のある差
+├── excel/                # Excelでグラフにしやすい集計（README.txt付き）
 ├── optimized_01/ ... optimized_10/
 └── random_01/ ... random_10/
 ```
@@ -445,16 +537,19 @@ c-SPSA/results/coordinate_comparison_Nslm..._<日時>/
 各試行のディレクトリの中身は`basic_cspsa.py`1回分と同じです（学習曲線、
 混同行列、`W_phase_final.pth`、`classifier_final.pth`など）。
 
-全試行でクラスタ分割IDが一致しているかは自動で検査し、ずれていれば警告します。
+同じ試行の2条件でクラスタ分割IDが一致しているかは自動で検査し、ずれていれば警告します。
+sim と real は別々に実行し、`excel/comparison_summary.csv`の行を1つの表に貼り合わせれば
+並べたグラフを作れます（`環境`の列で区別できます）。
 
 ### 所要時間
 
 1試行の撮影枚数は`2 × 訓練枚数 × エポック数 + テスト枚数`です。現在の設定
-（5エポック・訓練1200枚・テスト1200枚）なら1試行13,200撮影で、CPU実測の
-18ms/撮影なら約4分です。10回×2条件の20試行で**約1.3時間**になります。
+（20エポック・訓練1200枚・テスト3920枚）なら1試行51,920撮影で、CPU実測の
+18ms/撮影なら約15.6分です。10回×2条件の20試行で**約5.2時間**、実機では
+1試行約6.3時間で**約5日**になります。
 透過行列の読み込みとMNISTの走査は最初の1回だけです。
 
-## 座標最適化の精度を高める
+## 旧方式：座標最適化の精度を高める（optimize_pixels.py）
 
 「精度」には、最高検証精度を上げることと、別データ・別MLP初期値でも再現する
 座標を得ることの2つがあります。後者を優先し、まず検証データと評価回数を増やして

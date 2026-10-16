@@ -382,8 +382,18 @@ class OpticalSystem:
         imag_path = config.TM_DIR / f"imag_TM_Nslm{n}_Nccd{config.CCD_SIZE}.npy"
 
         if real_path.exists() and imag_path.exists():
-            tm = np.load(real_path) + 1j * np.load(imag_path)
-            self._tm = torch.from_numpy(tm).to(torch.complex64).to(config.DEVICE)
+            # complex64 の配列へ実部・虚部を直接書き込む。`real + 1j * imag` は
+            # complex128 の一時配列を2つ作り、128px では約10GBを一時的に使うため、
+            # 1台のPCで複数の探索を同時に動かすとメモリが足りなくなる。
+            # 保存ファイルの並び（列優先など）に合わせて確保すると、コピーが連続読みになり
+            # 速い。従来の読み込み方で作られる行列とも同じ並びになる。
+            real = np.load(real_path, mmap_mode="r")
+            order = "F" if real.flags.f_contiguous and not real.flags.c_contiguous else "C"
+            tm = np.empty(real.shape, dtype=np.complex64, order=order)
+            tm.real = real
+            tm.imag = np.load(imag_path, mmap_mode="r")
+            del real
+            self._tm = torch.from_numpy(tm).to(config.DEVICE)
             print(f"[OPTICS] 実測TMを読み込みました: {self._tm.shape}")
         else:
             n_pixels = n ** 2

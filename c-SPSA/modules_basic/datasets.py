@@ -183,3 +183,82 @@ def make_subset(dataset, index_map, n_per_class, shuffle=False):
     images = torch.stack([dataset[i][0] for i in selected]).to(config.DEVICE)
     labels = torch.tensor([dataset[i][1] for i in selected], device=config.DEVICE)
     return images, labels
+
+
+def subset_with_offset(dataset, index_map, start, n_per_class):
+    """各クラスの指定オフセットから重複しないサンプルを取り出す（CPU上に置く）。"""
+    selected = []
+    for class_id in range(config.NUM_CLASSES):
+        candidates = index_map[class_id]
+        end = start + n_per_class
+        if end > len(candidates):
+            raise ValueError(
+                f"クラス{class_id}のサンプル数が不足しています: "
+                f"必要={end}, 利用可能={len(candidates)}"
+            )
+        selected.extend(candidates[start:end])
+    images = torch.stack([dataset[index][0] for index in selected])
+    labels = torch.tensor([dataset[index][1] for index in selected], dtype=torch.long)
+    return images, labels
+
+
+def split_search_data(train_dataset, test_dataset, settings):
+    """候補ごとにTPを学習し直す探索用に、学習母集団と検証・テスト画像を切り分ける。
+
+    候補学習は毎エポック訓練データを引き直す。そのため「学習に使われうる画像」と
+    検証画像が重ならないよう、MNIST訓練データの各クラス末尾を検証用に取り置き、
+    残りを学習の母集団とする。テストにはMNIST公式テストデータの各クラス先頭を使い、
+    探索中の判断には使わない。
+
+    Args:
+        train_dataset: MNIST訓練セット。
+        test_dataset: MNIST公式テストセット。
+        settings (~modules_basic.mask_evaluators.JointTpSettings): 各枚数。
+
+    Returns:
+        tuple: ``(search_index_map, validation_images, validation_labels,
+        test_images, test_labels)``。画像はCPU上に置く。
+    """
+    train_index_map = indices_by_class(train_dataset)
+    test_index_map = indices_by_class(test_dataset)
+
+    n_validation = settings.validation_size_per_class
+    search_index_map = {}
+    validation_indices = []
+    for class_id in range(config.NUM_CLASSES):
+        candidates = train_index_map[class_id]
+        if len(candidates) < settings.train_size_per_class + n_validation:
+            raise ValueError(
+                f"クラス{class_id}のMNIST訓練枚数が不足しています: "
+                f"必要={settings.train_size_per_class + n_validation}, "
+                f"利用可能={len(candidates)}"
+            )
+        search_index_map[class_id] = candidates[:len(candidates) - n_validation]
+        validation_indices.extend(candidates[len(candidates) - n_validation:])
+
+    validation_images = torch.stack(
+        [train_dataset[index][0] for index in validation_indices]
+    )
+    validation_labels = torch.tensor(
+        [train_dataset[index][1] for index in validation_indices], dtype=torch.long
+    )
+    test_images, test_labels = subset_with_offset(
+        test_dataset, test_index_map, 0, settings.test_size_per_class
+    )
+
+    n_pool = min(len(indices) for indices in search_index_map.values())
+    print(
+        f"[DATA] 候補学習の母集団: 1クラス{n_pool}枚から毎エポック"
+        f"{settings.train_size_per_class}枚を再サンプリング"
+    )
+    print(
+        f"[DATA] 検証{len(validation_labels)}枚は学習母集団と重複なし / "
+        f"テスト{len(test_labels)}枚は探索の判断に使わない"
+    )
+    return (
+        search_index_map,
+        validation_images,
+        validation_labels,
+        test_images,
+        test_labels,
+    )

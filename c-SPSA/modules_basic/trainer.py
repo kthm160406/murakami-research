@@ -57,6 +57,9 @@ from .optics import quantize_phase
 from .pixel_selection import select_random_pixels
 from .spsa import cluster_perturbation, gain_sequences
 
+#: ``initial_phase_seed`` を省略したことを示す目印（``None`` は「シードなし」の意味で使う）。
+_FROM_CONFIG = object()
+
 
 class Trainer:
     """c-SPSA による位相最適化とMLP分類器の学習を統括する。
@@ -78,6 +81,9 @@ class Trainer:
             ``None`` で :data:`~modules_basic.config.TRAIN_SIZE_PER_CLASS`。
         batch_size (int, optional): ミニバッチサイズ。``None`` で
             :data:`~modules_basic.config.BATCH_SIZE`。
+        initial_phase_seed (int or None, optional): 初期TPのシード。省略すると
+            :data:`~modules_basic.config.INITIAL_PHASE_SEED`。``None`` を渡すと
+            実行ごとに異なる初期TPになる。試行ごとに初期TPを変える探索・比較で使う。
         save_figures (bool): ``False`` なら選択ピクセル図を保存しない。
             候補ごとに図を残さないための指定。
         verbose (bool): ``False`` なら進捗表示とプログレスバーを出さない。
@@ -105,6 +111,7 @@ class Trainer:
     def __init__(self, optical, train_dataset, train_index_map, *,
                  class_pixels=None, clusters=None, hidden_dims=None, dropout=None,
                  train_size_per_class=None, batch_size=None,
+                 initial_phase_seed=_FROM_CONFIG,
                  save_figures=True, verbose=True):
         self.optical = optical
         self.verbose = verbose
@@ -118,20 +125,21 @@ class Trainer:
 
         # 最適化対象: SLMに足し込む位相パターン（0〜2πで初期化）。
         # 専用Generatorを使い、MLPやピクセル選択の乱数から独立させる。
-        phase_seed = getattr(config, "INITIAL_PHASE_SEED", None)
-        if phase_seed is None:
-            self.W = torch.rand(
-                config.SLM_SIZE, config.SLM_SIZE, device=config.DEVICE
-            ) * 2 * math.pi
-        else:
-            phase_generator = torch.Generator(device=config.DEVICE)
+        # 同じシードでもCPUとGPUでは乱数列が違うため、常にCPUで作ってから移す。
+        # こうするとGPU機で回しても初期TPとクラスタ分割がCPU機と一致する。
+        phase_seed = (
+            getattr(config, "INITIAL_PHASE_SEED", None)
+            if initial_phase_seed is _FROM_CONFIG else initial_phase_seed
+        )
+        phase_generator = None
+        if phase_seed is not None:
+            phase_generator = torch.Generator(device="cpu")
             phase_generator.manual_seed(phase_seed)
-            self.W = torch.rand(
-                config.SLM_SIZE,
-                config.SLM_SIZE,
-                device=config.DEVICE,
-                generator=phase_generator,
-            ) * 2 * math.pi
+        self.W = (
+            torch.rand(config.SLM_SIZE, config.SLM_SIZE, generator=phase_generator)
+            * 2 * math.pi
+        ).to(config.DEVICE)
+        self.initial_phase_seed = phase_seed
         self._log(f"[TRAIN] 初期TPシード: {phase_seed}")
         self.velocity = torch.zeros_like(self.W)
 

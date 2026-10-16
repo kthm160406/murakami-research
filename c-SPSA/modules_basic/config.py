@@ -27,12 +27,12 @@
 ======================== ================================================== ========
 量                       式                                                 結果
 ======================== ================================================== ========
-1エポックの訓練枚数      ``TRAIN_SIZE_PER_CLASS × NUM_CLASSES``             600枚
-1エポックのバッチ数      ``ceil(訓練枚数 / BATCH_SIZE)``                    38
-テスト総枚数             ``TEST_SIZE_PER_CLASS × NUM_CLASSES``              200枚
-1エポックのショット数    ``2 × 訓練枚数``                                   1200
-学習全体のショット数     ``2 × 訓練枚数 × EPOCHS``                          6000
-分類器の入力次元         ``MLP_INPUT_PIXELS``                                60
+1エポックの訓練枚数      ``TRAIN_SIZE_PER_CLASS × NUM_CLASSES``             1200枚
+1エポックのバッチ数      ``ceil(訓練枚数 / BATCH_SIZE)``                    75
+テスト総枚数             ``TEST_SIZE_PER_CLASS × NUM_CLASSES``              3920枚
+1エポックのショット数    ``2 × 訓練枚数``                                   2400
+学習全体のショット数     ``2 × 訓練枚数 × EPOCHS``                          48000
+分類器の入力次元         ``MLP_INPUT_PIXELS``                                120
 ======================== ================================================== ========
 
 「1バッチにつき2ショット」なのは、片側差分のために現在位相 :math:`L^0` と
@@ -58,7 +58,7 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent  # c-SPSA/
 
 #: 実行モード。``"real"`` は MATLAB 経由で実機を制御し、
 #: ``"sim"`` は透過行列との行列積で光伝搬を模擬する。
-MODE = "real"
+MODE = "sim"
 
 # ============================================================
 # デバイス
@@ -124,13 +124,13 @@ NUM_CLASSES = 4
 TRAIN_SIZE_PER_CLASS = 300
 
 #: 1クラスあたりのテスト枚数。実行を通じて固定。
-TEST_SIZE_PER_CLASS = 100
+TEST_SIZE_PER_CLASS = 980
 
 #: ミニバッチサイズ。
 BATCH_SIZE = 16
 
 #: 学習エポック数。
-EPOCHS = 5
+EPOCHS = 20
 
 # ============================================================
 # SPSAゲイン列
@@ -190,7 +190,7 @@ GRAD_CLIP = 2.0
 
 #: 通常のc-SPSA学習でMLPへ入力するCCDピクセルの**合計数**。
 #: 全CCD画素から重複なくランダムに選択する。
-MLP_INPUT_PIXELS = 60
+MLP_INPUT_PIXELS = 120
 
 #: MLPへ入力する固定CCDピクセルのflatten後インデックス。
 #: ``None`` なら従来どおりランダム選択する。座標最適化の出力を貼り付ける場合は、
@@ -203,7 +203,7 @@ MLP_PIXEL_INDICES = None
 PIXEL_SELECTION_SEED = None
 
 #: MLPの隠れ層。空のタプル ``()`` にすると単層線形分類器へ退化する。
-CLASSIFIER_HIDDEN_DIMS = (32,)
+CLASSIFIER_HIDDEN_DIMS = (32, )
 
 #: 各隠れ層のDropout率。``0.0`` で無効。
 CLASSIFIER_DROPOUT = 0.0
@@ -216,16 +216,16 @@ CLASSIFIER_LR = 1e-3
 # ============================================================
 
 #: TPEで探索するMLP入力ノード数 :math:`N_{in}` の下限。
-PIXEL_SEARCH_MIN_INPUT_NODES = 100
+PIXEL_SEARCH_MIN_INPUT_NODES = 1
 
 #: TPEで探索するMLP入力ノード数 :math:`N_{in}` の上限。
-PIXEL_SEARCH_MAX_INPUT_NODES = CCD_SIZE * CCD_SIZE
+PIXEL_SEARCH_MAX_INPUT_NODES = 120
 
 #: Optuna TPEの試行数。
-PIXEL_SEARCH_TRIALS = 50
+PIXEL_SEARCH_TRIALS = 200
 
 #: 探索で要求する平均検証精度。
-PIXEL_SEARCH_ACCURACY_THRESHOLD = 0.97
+PIXEL_SEARCH_ACCURACY_THRESHOLD = 0.95
 
 #: 各TPE試行で使用するランダム二値マスクの乱数シード。
 #: タプルの要素数が1試行あたりのマスク数になる。
@@ -297,10 +297,14 @@ PIXEL_COORD_RANDOM_SEED = 20260829
 PIXEL_COORD_MODEL_SEED = 4242
 
 # ============================================================
-# TP共同学習モード（optimize_pixels.py --joint-tp）
+# TP共同学習モード（候補ごとにTPを学習し直す評価の学習条件）
 # ============================================================
 #
-# 既定の最適化はTPを固定し、一度だけ撮影した全CCD画素の特徴プールから
+# エポック数・枚数・バッチサイズは、段階1・2（search_pixel_count.py /
+# search_pixel_coordinates.py）と旧方式の optimize_pixels.py --joint-tp で共通。
+# 本番（basic_cspsa.py）と同じ条件で候補を学習するため、本番の値を参照する。
+#
+# 旧方式の optimize_pixels.py の既定はTPを固定し、一度だけ撮影した全CCD画素の特徴プールから
 # 候補マスクの列を抜き出して評価する。TPを固定しない場合はこのキャッシュが
 # 使えず、候補マスク1つにつき ``basic_cspsa.py`` 1回分の学習が必要になる。
 #
@@ -313,23 +317,23 @@ PIXEL_COORD_MODEL_SEED = 4242
 #:
 #: .. warning::
 #:    1候補あたりの光学撮影枚数が
-#:    ``2 × 訓練枚数 × エポック数 + 検証枚数`` になる。既定値では1候補
-#:    約12,400枚で、TP固定時の探索全体（3,600枚）の約3.4倍を候補ごとに使う。
+#:    ``2 × 訓練枚数 × エポック数 + 検証枚数`` になる。既定値では1回の学習で
+#:    51,920枚（CPU 16スレッドで約15.6分）。
 PIXEL_JOINT_TP = False
 
 #: 候補1つあたりのc-SPSA学習エポック数。
-PIXEL_JOINT_TP_EPOCHS = 5
+PIXEL_JOINT_TP_EPOCHS = EPOCHS
 
 #: 候補学習に使う1クラスあたりの訓練枚数。毎エポック再サンプリングされる。
-PIXEL_JOINT_TP_TRAIN_SIZE_PER_CLASS = 150
+PIXEL_JOINT_TP_TRAIN_SIZE_PER_CLASS = TRAIN_SIZE_PER_CLASS
 
 #: 候補の良否を決める1クラスあたりの検証枚数。MNIST訓練データのうち、
 #: 候補学習に使わない範囲から取る。
-PIXEL_JOINT_TP_VALIDATION_SIZE_PER_CLASS = 100
+PIXEL_JOINT_TP_VALIDATION_SIZE_PER_CLASS = TEST_SIZE_PER_CLASS
 
 #: 探索完了後の最終評価だけに使う1クラスあたりのテスト枚数。
 #: MNIST公式テストデータから取得し、探索中は参照しない。
-PIXEL_JOINT_TP_TEST_SIZE_PER_CLASS = 100
+PIXEL_JOINT_TP_TEST_SIZE_PER_CLASS = TEST_SIZE_PER_CLASS
 
 #: 候補学習のミニバッチサイズ。
 PIXEL_JOINT_TP_BATCH_SIZE = BATCH_SIZE
@@ -351,16 +355,12 @@ PIXEL_JOINT_TP_EVAL_BATCH_SIZE = 200
 #: が決めるため、この値とは独立している。
 PIXEL_JOINT_TP_MODEL_SEED = PIXEL_COORD_MODEL_SEED
 
-# --- 探索規模（TP固定時より大幅に小さくする） -----------------
+# --- 旧方式（optimize_pixels.py --joint-tp のTPE探索）の探索規模 ----------
 #
-# TP固定時の既定値をそのまま使うと候補評価が879回になり、1候補あたりの
-# 撮影枚数から見て数日かかる。TP共同学習モードでは専用の規模をここで指定する。
 # 候補評価回数 = TRIALS × len(MASK_SEEDS)
 #              + FREQUENCY_MASKS + BO_INITIAL_MASKS + BO_TRIALS
 #              + len(MASK_SEEDS)
-# 既定値では 40 + 184 + 1 = 225回。上の学習条件（5epoch・600枚）と
-# 組み合わせて、1候補6400撮影・225候補で約7時間を想定している
-# （CPU 16スレッドでの実測 18ms/撮影 に基づく）。
+# 既定値では 40 + 184 + 1 = 225回。段階1・2の新しいスクリプトは使わない。
 
 #: 入力数TPEの試行数。
 PIXEL_JOINT_TP_TRIALS = 40
@@ -382,6 +382,83 @@ PIXEL_JOINT_TP_BO_TRIALS = 64
 
 #: 1回のBO反復で生成する未評価候補マスク数。光学撮影は増えない。
 PIXEL_JOINT_TP_PROPOSAL_POOL_SIZE = 1024
+
+# ============================================================
+# 試行（初期TP・学習の乱数・座標シードの組）
+# ============================================================
+#
+# 試行 i では、初期TP・学習の乱数・座標シードをすべて i から決める
+# （modules_basic/trials.py）。同じ候補の中では試行ごとに値が変わり、
+# 候補どうしでは同じ試行番号に同じ値を使う。
+
+#: 試行iの初期TPシード = この値 + (i − 1)。試行1は従来の初期TPと同じ。
+TRIAL_PHASE_SEED_BASE = INITIAL_PHASE_SEED
+
+#: 試行iの学習シード = この値 + i。
+TRIAL_TRAINING_SEED_BASE = 9000
+
+#: 試行iの座標シード = この値 + i。
+TRIAL_PIXEL_SEED_BASE = 1000
+
+#: 段階1（ピクセル数の最適化）で各ピクセル数に使う試行。
+PIXEL_COUNT_TRIALS = tuple(range(1, 31))
+
+#: 段階2（座標の最適化）で1つのマスクの評価値を出すのに使う試行。
+COORD_EVAL_TRIALS = (1, 2, 3)
+
+#: 段階2の最終確認に使う試行。探索に使った試行と重ねない。
+COORD_FINAL_TRIALS = tuple(range(31, 41))
+
+#: 段階3（精度比較実験）に使う試行。最適化に使った試行と重ねない。
+COMPARISON_TRIALS = tuple(range(41, 51))
+
+# ============================================================
+# 段階1: ピクセル数の最適化（search_pixel_count.py / select_pixel_count.py）
+# ============================================================
+#
+# 範囲内の全ピクセル数を学習し終えてから、select_pixel_count.py で要求精度を
+# 当てはめて最適なピクセル数を決める。複数のPCで範囲を分けて同時に実行できる。
+
+#: 探索範囲の下限・上限・刻みの既定値。コマンドの --min / --max / --step で変える。
+PIXEL_COUNT_MIN = NUM_CLASSES
+PIXEL_COUNT_MAX = 120
+PIXEL_COUNT_STEP = 8
+
+# ============================================================
+# 段階2: ピクセル座標の最適化（search_pixel_coordinates.py）
+# ============================================================
+
+#: 絞り込みで、各画素がランダムなマスクに登場する回数の目安。
+#: マスク数 = ceil(この値 × CCD画素数 ÷ ピクセル数)。
+COORD_SCREEN_APPEARANCES = 20
+
+#: 絞り込み後に、ベイズ最適化で探索する候補画素数。
+COORD_CANDIDATE_POOL = 1024
+
+#: 絞り込みのマスクを引く乱数シード。
+COORD_SCREEN_SEED = PIXEL_COORD_RANDOM_SEED
+
+#: ベイズ最適化1回あたりの評価マスク数。
+COORD_BO_EVALUATIONS = 2000
+
+#: ベイズ最適化の「初期のランダムなマスク : 逐次提案」の比。
+#: 2000組なら初期545組・逐次1455組になる。
+COORD_BO_INITIAL_RATIO = (24, 64)
+
+#: ベイズ最適化の各回の乱数シード。要素数が回数になる。
+COORD_BO_RUN_SEEDS = tuple(PIXEL_COORD_RANDOM_SEED + k for k in range(1, 6))
+
+#: 再度のベイズ最適化に使う、各回の上位マスク数。
+COORD_REBO_TOP_PER_RUN = 10
+
+#: 再度のベイズ最適化の評価マスク数（すべて逐次提案）。
+COORD_REBO_EVALUATIONS = 1000
+
+#: 再度のベイズ最適化の乱数シード。
+COORD_REBO_SEED = PIXEL_COORD_RANDOM_SEED + 100
+
+#: 最終確認で学習し直す上位マスク数。
+COORD_FINAL_TOP_MASKS = 10
 
 # ============================================================
 # 入出力ディレクトリ
