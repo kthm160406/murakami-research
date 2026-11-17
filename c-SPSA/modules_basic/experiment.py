@@ -35,7 +35,10 @@ class ExperimentResult:
         cluster_partition_id (str): クラスタ分割の識別子。条件を揃えた比較で
             この値が一致していれば、SLM画素の所属まで同じと確認できる。
         initial_phase_seed (int or None): 初期TPのシード。
-        elapsed_seconds (float): 学習開始から保存完了までの秒数。
+        elapsed_seconds (float): 学習開始から保存完了までの秒数。途中経過から
+            再開したときは、再開してからの秒数。
+        resumed_from_epoch (int or None): 途中経過から再開したとき、再開時点で
+            済んでいたエポック数。最初から学習したなら ``None``。
     """
 
     results_dir: Path
@@ -47,6 +50,7 @@ class ExperimentResult:
     cluster_partition_id: str
     initial_phase_seed: int | None
     elapsed_seconds: float
+    resumed_from_epoch: int | None = None
 
 
 def confusion_matrix(true_labels, pred_labels):
@@ -80,7 +84,7 @@ def print_class_report(matrix):
 
 def run_training_experiment(optical, train_dataset, train_index_map,
                             test_images, test_labels, *, save_outputs=True,
-                            initial_phase_seed=None):
+                            initial_phase_seed=None, checkpoint_path=None):
     """TPとMLPを最初から学習し、テスト評価と成果物保存まで行う。
 
     TPは ``initial_phase_seed``（省略時は
@@ -98,6 +102,10 @@ def run_training_experiment(optical, train_dataset, train_index_map,
         save_outputs (bool): ``False`` なら図とチェックポイントを保存しない。
         initial_phase_seed (int, optional): 初期TPのシード。試行ごとに初期TPを
             変える比較実験で使う。
+        checkpoint_path (pathlib.Path, optional): 学習の途中経過の保存先。
+            エポックごとに保存し、ファイルがあればその続きから学習する
+            （:meth:`Trainer.run <modules_basic.trainer.Trainer.run>`）。
+            学習が終わったあと評価中に止まった場合も、学習をやり直さずに評価から再開できる。
 
     Returns:
         ExperimentResult: テスト精度、クラス別精度、クラスタ分割IDなど。
@@ -109,7 +117,7 @@ def run_training_experiment(optical, train_dataset, train_index_map,
     trainer = Trainer(optical, train_dataset, train_index_map,
                       initial_phase_seed=initial_phase_seed,
                       save_figures=save_outputs)
-    trainer.run(config.EPOCHS)
+    trainer.run(config.EPOCHS, checkpoint_path=checkpoint_path)
     print(f"\n[TRAIN] 学習完了: 訓練ベスト精度 {trainer.best_accuracy:.2f}%")
 
     print(f"\n[EVAL] テストデータ {len(test_labels)}枚で評価します")
@@ -176,4 +184,5 @@ def run_training_experiment(optical, train_dataset, train_index_map,
         cluster_partition_id=trainer.cluster_partition_id,
         initial_phase_seed=trainer.initial_phase_seed,
         elapsed_seconds=time.perf_counter() - started,
+        resumed_from_epoch=trainer.resumed_from_epoch,
     )

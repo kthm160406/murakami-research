@@ -28,6 +28,8 @@
 
 1回の学習が終わるたびに ``runs.jsonl`` へ記録するので、実機で何日もかかる比較が
 途中で止まっても ``--resume <結果ディレクトリ>`` で続きから再開できる。
+学習の途中経過も各試行のディレクトリの ``training_checkpoint.pt`` へエポックごとに
+保存するので、1回の学習の途中で止まっても、失うのは最大1エポック分で済む。
 """
 from __future__ import annotations
 
@@ -68,6 +70,9 @@ _SHARED_CONDITIONS = (
 
 #: 条件の識別子と表示名。ディレクトリ名の接頭辞にもなる。
 CONDITIONS = (("optimized", "最適化座標"), ("random", "ランダム座標"))
+
+#: 各試行のディレクトリに置く、学習の途中経過のファイル名。
+CHECKPOINT_NAME = "training_checkpoint.pt"
 
 
 def parse_args(argv=None):
@@ -165,6 +170,7 @@ def write_summary(comparison_dir, records):
         "condition", "repeat", "trial_index", "run_name", "test_accuracy",
         "best_train_accuracy", "input_pixels", "cluster_partition_id",
         "initial_phase_seed", "training_seed", "pixel_selection_seed", "elapsed_seconds",
+        "resumed_from_epoch",
     ] + [f"class_{i}_accuracy" for i in range(config.NUM_CLASSES)]
     with csv_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
@@ -202,12 +208,15 @@ def write_summary(comparison_dir, records):
         ]
     lines += ["", "各試行", "------"]
     for record in records:
-        lines.append(
+        line = (
             f"{record['run_name']}: テスト {record['test_accuracy']:.2f}%  "
             f"訓練ベスト {record['best_train_accuracy']:.2f}%  試行 {record['trial_index']}  "
             f"初期TPシード {record['initial_phase_seed']}  "
             f"学習シード {record['training_seed']}  座標シード {record['pixel_selection_seed']}"
         )
+        if record.get("resumed_from_epoch") is not None:
+            line += f"  （{record['resumed_from_epoch']}エポック済みの途中経過から再開）"
+        lines.append(line)
     text_path = comparison_dir / "summary.txt"
     text_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"[SAVE] {text_path}")
@@ -346,7 +355,8 @@ def main(args, comparison_dir):
                 print(f"{'=' * 70}")
                 result = run_training_experiment(
                     optical, train_dataset, train_index_map, test_images, test_labels,
-                    initial_phase_seed=trial.phase_seed)
+                    initial_phase_seed=trial.phase_seed,
+                    checkpoint_path=results_dir / CHECKPOINT_NAME)
                 record = {
                     "condition": condition,
                     "repeat": repeat,
@@ -361,6 +371,7 @@ def main(args, comparison_dir):
                     "training_seed": trial.training_seed,
                     "pixel_selection_seed": config.PIXEL_SELECTION_SEED,
                     "elapsed_seconds": round(result.elapsed_seconds, 1),
+                    "resumed_from_epoch": result.resumed_from_epoch,
                     "optimization_results": str(recommendation.results_dir),
                 }
                 append_jsonl(runs_path, record)

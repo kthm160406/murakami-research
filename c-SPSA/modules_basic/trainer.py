@@ -41,9 +41,21 @@ r"""c-SPSA による学習ループ。
 --------
 1バッチあたり2回撮影する（:math:`L^0` と :math:`L^+`）。
 したがって ``call_count`` は1バッチにつき ``2 × B`` 増える。
+
+途中経過の保存と再開
+--------------------
+:meth:`Trainer.run` に ``checkpoint_path`` を渡すと、エポックが終わるたびに
+位相・モメンタム・分類器・Adam・クラスタ選択の記録・学習曲線・乱数の状態を
+保存し、ファイルが既にあればその続きから学習する。実機では1回の学習に
+数時間かかるため、途中で止まっても失うのを最大1エポックにする。
+乱数の状態まで戻すので、simでは止めずに学習した場合と同じ結果になる。
 """
 import math
+import os
+import random
+from pathlib import Path
 
+import numpy as np
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
@@ -59,6 +71,27 @@ from .spsa import cluster_perturbation, gain_sequences
 
 #: ``initial_phase_seed`` を省略したことを示す目印（``None`` は「シードなし」の意味で使う）。
 _FROM_CONFIG = object()
+
+
+def _rng_state():
+    """学習が使う全乱数（Python・NumPy・PyTorch CPU/CUDA）の状態を取り出す。"""
+    state = {
+        "python": random.getstate(),
+        "numpy": np.random.get_state(),
+        "torch": torch.get_rng_state(),
+    }
+    if torch.cuda.is_available():
+        state["cuda"] = torch.cuda.get_rng_state_all()
+    return state
+
+
+def _set_rng_state(state):
+    """:func:`_rng_state` で取り出した状態に戻す。"""
+    random.setstate(state["python"])
+    np.random.set_state(state["numpy"])
+    torch.set_rng_state(state["torch"])
+    if "cuda" in state and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(state["cuda"])
 
 
 class Trainer:
@@ -101,6 +134,8 @@ class Trainer:
         accuracy_log (list[float]): **バッチ時点** での累積訓練精度 [%]。
         best_accuracy (float): エポック単位の訓練精度の最大値。
         step (int): 累積ステップ数。エポックを跨いで連続。
+        resumed_from_epoch (int or None): 途中経過から再開したとき、再開時点で
+            済んでいたエポック数。最初から学習したなら ``None``。
 
     Warning:
         :attr:`best_accuracy` は **訓練精度** の最大値でありテスト精度ではない。
@@ -188,6 +223,7 @@ class Trainer:
         self.accuracy_log = []
         self.best_accuracy = 0.0
         self.step = 0
+        self.resumed_from_epoch = None
 
     def _log(self, message):
         """``verbose`` が有効なときだけ進捗を表示する。
@@ -203,15 +239,25 @@ class Trainer:
     # 公開API
     # ---------------------------------------------------------
 
-    def run(self, epochs):
+    def run(self, epochs, checkpoint_path=None):
         """指定エポック数の学習を実行する。
 
         Args:
             epochs (int): 学習エポック数。エポック番号は1始まり。
+            checkpoint_path (pathlib.Path, optional): 途中経過の保存先。渡すと
+                エポックが終わるたびに保存し、ファイルが既にあればその続きから学習する。
 
+        Raises:
+            RuntimeError: 保存済みの途中経過が今の学習と条件（初期TP・座標・
+                エポック数など）の違うものだったとき。
         """
-        for epoch in range(1, epochs + 1):
+        first_epoch = 1
+        if checkpoint_path is not None and Path(checkpoint_path).exists():
+            first_epoch = self._load_checkpoint(checkpoint_path, epochs) + 1
+        for epoch in range(first_epoch, epochs + 1):
             self._run_epoch(epoch)
+            if checkpoint_path is not None:
+                self._save_checkpoint(checkpoint_path, epoch, epochs)
 
     def predict(self, images):
         """学習済みの位相と分類器で予測ラベルを返す。
@@ -254,6 +300,84 @@ class Trainer:
         finally:
             self.classifier.train(was_training)
         return logits.argmax(dim=1), intensity
+
+    # ---------------------------------------------------------
+    # 途中経過の保存と再開
+    # ---------------------------------------------------------
+
+    def _checkpoint_identity(self, epochs):
+        """途中経過と今の学習が同じものかを確かめるための条件。"""
+        return {
+            "mode": config.MODE,
+            "epochs": epochs,
+            "initial_phase_seed": self.initial_phase_seed,
+            "cluster_partition_id": self.cluster_partition_id,
+            "class_pixels": [pixels.detach().cpu().tolist() for pixels in self.class_pixels],
+            "train_size_per_class": self.train_size_per_class,
+            "batch_size": self.batch_size,
+        }
+
+    def _save_checkpoint(self, checkpoint_path, epoch, epochs):
+        """``epoch`` まで済んだ状態を保存する。
+
+        一時ファイルへ書いてディスクへの書き込みを済ませてから置き換えるので、
+        保存の途中で止まっても前回の途中経過は壊れない。
+        """
+        state = {
+            "identity": self._checkpoint_identity(epochs),
+            "epochs_completed": epoch,
+            "W": self.W.detach().cpu(),
+            "velocity": self.velocity.detach().cpu(),
+            "scheduler": {"total_loss": self.scheduler.total_loss.copy(),
+                          "count": self.scheduler.count.copy()},
+            "classifier": self.classifier.state_dict(),
+            "classifier_optim": self.classifier_optim.state_dict(),
+            "loss_log": list(self.loss_log),
+            "accuracy_log": list(self.accuracy_log),
+            "best_accuracy": self.best_accuracy,
+            "step": self.step,
+            "rng": _rng_state(),
+        }
+        path = Path(checkpoint_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        with temporary.open("wb") as handle:
+            torch.save(state, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        self._log(f"[TRAIN] 途中経過を保存しました: {epoch}/{epochs}エポック済み")
+
+    def _load_checkpoint(self, checkpoint_path, epochs):
+        """保存した途中経過に戻し、済んでいたエポック数を返す。"""
+        # 乱数の状態はCPUのテンソルで戻す必要があるため、まずCPUへ読み込む。
+        state = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+        saved = state["identity"]
+        current = self._checkpoint_identity(epochs)
+        differences = sorted(key for key in set(saved) | set(current)
+                             if saved.get(key) != current.get(key))
+        if differences:
+            raise RuntimeError(
+                f"途中経過 {checkpoint_path} は今の学習と条件が違うため再開できません: "
+                + ", ".join(differences))
+
+        self.W = state["W"].to(config.DEVICE)
+        self.velocity = state["velocity"].to(config.DEVICE)
+        self.scheduler.total_loss = state["scheduler"]["total_loss"]
+        self.scheduler.count = state["scheduler"]["count"]
+        self.classifier.load_state_dict(state["classifier"])
+        self.classifier_optim.load_state_dict(state["classifier_optim"])
+        self.loss_log = list(state["loss_log"])
+        self.accuracy_log = list(state["accuracy_log"])
+        self.best_accuracy = state["best_accuracy"]
+        self.step = state["step"]
+        _set_rng_state(state["rng"])
+
+        completed = state["epochs_completed"]
+        self.resumed_from_epoch = completed
+        print(f"[TRAIN] 途中経過から再開します: {completed}/{epochs}エポック済み "
+              f"（{checkpoint_path}）")
+        return completed
 
     # ---------------------------------------------------------
     # 学習の内部処理

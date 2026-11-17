@@ -403,6 +403,12 @@ uv run python c-SPSA\scripts\compare_pixel_coordinates.py c-SPSA\results\<最適
 
 `--repeats N`で、`COMPARISON_TRIALS`の先頭N試行だけを使います。止まった場合は
 `--resume <比較の結果フォルダ>`で、済んだ学習を飛ばして続きから再開します。
+学習の途中経過も各試行のフォルダの`training_checkpoint.pt`へエポックごとに保存する
+ので、1回の学習の途中で止まっても、再開すると最後に保存したエポックの続きから学習します
+（失うのは最大1エポック分、実機で約18分）。途中経過から再開した学習は、`summary.csv`の
+`resumed_from_epoch`列と`summary.txt`に記録されます。simでは乱数の状態まで戻すので、
+止めずに学習した場合と同じ結果になります。実機では、止めていた間の光学系の変化までは
+戻せません。
 座標を最適化したときと学習条件（エポック数など）が違うと警告します。
 
 実機で比較する場合は`--mode real`を付けます。
