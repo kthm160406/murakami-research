@@ -152,7 +152,8 @@ class CoordinateComparisonTest(unittest.TestCase):
         by_trial = {}
         for row in rows:
             by_trial.setdefault(row["trial_index"], []).append(row)
-        self.assertEqual(sorted(by_trial), ["41", "42"])
+        self.assertEqual(sorted(by_trial, key=int),
+                         [str(i) for i in config.COMPARISON_TRIALS[:2]])
         for pair in by_trial.values():
             self.assertEqual(len({row["initial_phase_seed"] for row in pair}), 1)
             self.assertEqual(len({row["cluster_partition_id"] for row in pair}), 1)
@@ -185,7 +186,8 @@ class CoordinateComparisonTest(unittest.TestCase):
         self.assertEqual([row["条件"] for row in excel["comparison_summary.csv"]],
                          ["最適化座標", "ランダム座標"])
         self.assertEqual({row["環境"] for row in excel["comparison_summary.csv"]}, {"sim"})
-        self.assertEqual([row["試行"] for row in excel["comparison_trials.csv"]], ["41", "42"])
+        self.assertEqual([row["試行"] for row in excel["comparison_trials.csv"]],
+                         [str(i) for i in config.COMPARISON_TRIALS[:2]])
         self.assertEqual(len(excel["comparison_class.csv"]), NUM_CLASSES)
 
     def test_too_many_repeats_are_rejected(self):

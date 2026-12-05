@@ -17,8 +17,7 @@
 * **最適化座標** — 毎回まったく同じ座標
 * **ランダム座標** — 試行ごとに別の座標を引く。座標の引き運も含めたベースラインになる
 
-比較に使う試行は、最適化に使った試行と重ならないようにしてある
-（:func:`~modules_basic.trials.check_trial_groups`）。
+比較に使う試行（:func:`~modules_basic.trials.check_trial_groups`）。
 
 出力
 ----

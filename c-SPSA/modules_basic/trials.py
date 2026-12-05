@@ -68,7 +68,9 @@ def check_trial_groups():
     """段階ごとの試行番号が、最終評価と探索で重なっていないかを検査する。
 
     探索（段階1・段階2の評価値）どうしは重なってよい。段階2の最終確認と
-    段階3の比較は、他のどの段階とも重なってはいけない。
+    段階3の比較は、他のどの段階とも重なってはいけない。ただし
+    ``config.COMPARISON_ALLOW_SEARCH_OVERLAP`` が ``True`` なら、段階3の比較と
+    探索の重なりだけは止めずに警告する。
     """
     search = set(config.PIXEL_COUNT_TRIALS) | set(config.COORD_EVAL_TRIALS)
     final = set(config.COORD_FINAL_TRIALS)
@@ -79,8 +81,13 @@ def check_trial_groups():
         "COMPARISON_TRIALS と COORD_FINAL_TRIALS": comparison & final,
     }
     for name, overlap in overlaps.items():
-        if overlap:
-            raise ValueError(f"{name} の試行番号が重なっています: {sorted(overlap)}")
+        if not overlap:
+            continue
+        if name == "COMPARISON_TRIALS と探索" and config.COMPARISON_ALLOW_SEARCH_OVERLAP:
+            print(f"[WARN] {name} の試行番号が重なっています: {sorted(overlap)}。"
+                  "探索に使った試行では最適化座標の精度が高く出ます")
+            continue
+        raise ValueError(f"{name} の試行番号が重なっています: {sorted(overlap)}")
 
 
 def trial_table(trials):

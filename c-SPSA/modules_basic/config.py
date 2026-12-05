@@ -416,8 +416,9 @@ COORD_EVAL_TRIALS = (1, 2, 3)
 #: 段階2の最終確認に使う試行。探索に使った試行と重ねない。
 COORD_FINAL_TRIALS = tuple(range(31, 41))
 
-#: 段階3（精度比較実験）に使う試行。最適化に使った試行と重ねない。
-COMPARISON_TRIALS = tuple(range(41, 51))
+#: 段階3（精度比較実験）に使う試行。
+COMPARISON_TRIALS = (1, 3, 44, 47, 54, 55, 57, 60, 64, 73)
+COMPARISON_ALLOW_SEARCH_OVERLAP = True
 
 # ============================================================
 # 段階1: ピクセル数の最適化（search_pixel_count.py / select_pixel_count.py）

@@ -49,7 +49,23 @@ class TrialTest(unittest.TestCase):
 
     def test_final_trials_must_not_overlap_search(self):
         check_trial_groups()
-        with mock.patch.object(config, "COMPARISON_TRIALS", (3, 50)):
+        with mock.patch.object(config, "COMPARISON_TRIALS", (3, 50)), \
+                mock.patch.object(config, "COMPARISON_ALLOW_SEARCH_OVERLAP", False):
+            with self.assertRaises(ValueError):
+                check_trial_groups()
+        with mock.patch.object(config, "COORD_FINAL_TRIALS", (3, 35)):
+            with self.assertRaises(ValueError):
+                check_trial_groups()
+
+    def test_comparison_may_overlap_search_when_allowed(self):
+        """許可すれば比較と探索の重なりは警告だけ。最終確認との重なりは止める。"""
+        with mock.patch.object(config, "COMPARISON_TRIALS", (3, 50)), \
+                mock.patch.object(config, "COMPARISON_ALLOW_SEARCH_OVERLAP", True), \
+                mock.patch("builtins.print") as printed:
+            check_trial_groups()
+        self.assertIn("[WARN]", printed.call_args[0][0])
+        with mock.patch.object(config, "COMPARISON_TRIALS", (35, 50)), \
+                mock.patch.object(config, "COMPARISON_ALLOW_SEARCH_OVERLAP", True):
             with self.assertRaises(ValueError):
                 check_trial_groups()
 
