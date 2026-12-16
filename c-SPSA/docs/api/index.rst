@@ -19,6 +19,7 @@ API リファレンス
    mask_evaluators
    pixel_count_search
    coordinate_search_pipeline
+   initial_tp_selection
    pixel_optimization
    coordinate_optimization
    optimization_result

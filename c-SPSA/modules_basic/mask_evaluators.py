@@ -44,7 +44,7 @@ c-SPSAの軌跡だけになる（旧来の入口 :meth:`JointTpEvaluator.evaluat
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import torch
@@ -70,6 +70,16 @@ class TrialResult:
         test_accuracy (float or None): テスト精度（0〜1）。測っていなければ ``None``。
         cluster_partition_id (str): その試行の初期TPから作ったクラスタ分割の識別子。
         seconds (float): 学習と評価にかかった秒数。
+        validation_curve (tuple[float, ...] or None): エポックごとの検証精度（0〜1）。
+            ``track_validation=True`` のときだけ入る。
+        train_curve (tuple[float, ...] or None): エポックごとの訓練精度（0〜1）。
+            ``track_validation=True`` のときだけ入る。
+        validation_class_accuracies (tuple[float, ...] or None): クラスごとの
+            検証精度（0〜1）。:meth:`JointTpEvaluator.evaluate_trial` が入れる。
+        test_class_accuracies (tuple[float, ...] or None): クラスごとのテスト精度
+            （0〜1）。テストを測ったときだけ入る。
+        final_phase (torch.Tensor or None): 学習後のTP（CPU上）。
+            ``keep_final_phase=True`` のときだけ入る。
     """
 
     trial_index: int
@@ -77,6 +87,11 @@ class TrialResult:
     test_accuracy: float | None
     cluster_partition_id: str
     seconds: float
+    validation_curve: tuple | None = None
+    train_curve: tuple | None = None
+    validation_class_accuracies: tuple | None = None
+    test_class_accuracies: tuple | None = None
+    final_phase: torch.Tensor | None = field(default=None, repr=False, compare=False)
 
 
 def _normalized_columns(columns):
@@ -337,7 +352,7 @@ class JointTpEvaluator:
             note += f" 残り約{remaining * mean_seconds / 3600:.1f}h"
         return note + "]"
 
-    def _train(self, columns, seed, phase_seed=None):
+    def _train(self, columns, seed, phase_seed=None, on_epoch_end=None):
         """1つのマスクでTPとMLPをc-SPSA学習し、学習後のTrainerを返す。
 
         Args:
@@ -345,6 +360,8 @@ class JointTpEvaluator:
             seed (int): 学習の乱数シード。
             phase_seed (int, optional): 初期TPのシード。省略すると
                 :data:`~modules_basic.config.INITIAL_PHASE_SEED`。
+            on_epoch_end (Callable, optional): :meth:`Trainer.run
+                <modules_basic.trainer.Trainer.run>` へそのまま渡す。
         """
         if phase_seed is None:
             phase_seed = config.INITIAL_PHASE_SEED
@@ -370,68 +387,108 @@ class JointTpEvaluator:
                 f"クラスタ分割ID: {trainer.cluster_partition_id}"
             )
         self.cluster_partition_id = trainer.cluster_partition_id
-        trainer.run(self.settings.epochs)
+        trainer.run(self.settings.epochs, on_epoch_end=on_epoch_end)
         return trainer
 
-    def _accuracy(self, trainer, images, labels):
-        """学習後のTPと分類器で、分割撮影しながら正解率を求める。
+    def _class_accuracies(self, trainer, images, labels):
+        """学習後のTPと分類器で、分割撮影しながら全体とクラスごとの正解率を求める。
 
         画像はCPU上に置いたまま受け取り、撮影するバッチだけをデバイスへ送る。
         検証・テストセットを丸ごとGPUに載せずに済ませるため。
+
+        Returns:
+            tuple[float, tuple[float, ...]]: 全体の正解率と、クラスごとの正解率
+            （画像が無いクラスは ``nan``）。どちらも0〜1。
         """
-        correct = 0
+        correct = torch.zeros(config.NUM_CLASSES, dtype=torch.long)
+        total = torch.zeros(config.NUM_CLASSES, dtype=torch.long)
         for start in range(0, len(labels), self.settings.eval_batch_size):
             stop = start + self.settings.eval_batch_size
             batch_images = images[start:stop].to(config.DEVICE)
-            batch_labels = labels[start:stop].to(config.DEVICE)
-            predictions = trainer.predict(batch_images)
-            correct += (predictions == batch_labels).sum().item()
-        return correct / len(labels)
+            batch_labels = labels[start:stop].cpu()
+            predictions = trainer.predict(batch_images).cpu()
+            hits = predictions == batch_labels
+            total += torch.bincount(batch_labels, minlength=config.NUM_CLASSES)
+            correct += torch.bincount(batch_labels[hits], minlength=config.NUM_CLASSES)
+        per_class = tuple(
+            float(c) / float(t) if t > 0 else float("nan")
+            for c, t in zip(correct.tolist(), total.tolist())
+        )
+        return float(correct.sum()) / len(labels), per_class
 
-    def _run(self, columns, seed, phase_seed, with_test):
+    def _accuracy(self, trainer, images, labels):
+        """学習後のTPと分類器で、分割撮影しながら正解率（0〜1）を求める。"""
+        return self._class_accuracies(trainer, images, labels)[0]
+
+    def _run(self, columns, seed, phase_seed, with_test, track_validation=False):
+        """学習して評価し、:class:`TrialResult` の中身（試行番号以外）を返す。
+
+        ``track_validation`` なら、エポックが終わるたびに検証精度を測る。
+        検証の撮影はsimでは決定的で、:meth:`Trainer.predict
+        <modules_basic.trainer.Trainer.predict>` は Dropout を切るので、
+        学習の乱数を消費せず、最終の精度は測らない場合と同じになる。
+        """
         started = time.perf_counter()
-        trainer = self._train(_normalized_columns(columns), seed, phase_seed)
-        validation_accuracy = self._accuracy(
+        validation_curve = []
+        on_epoch_end = None
+        if track_validation:
+            def on_epoch_end(epoch, trainer):
+                validation_curve.append(self._accuracy(
+                    trainer, self.validation_images, self.validation_labels))
+
+        trainer = self._train(_normalized_columns(columns), seed, phase_seed,
+                              on_epoch_end=on_epoch_end)
+        validation_accuracy, validation_classes = self._class_accuracies(
             trainer, self.validation_images, self.validation_labels
         )
-        test_accuracy = None
+        test_accuracy = test_classes = None
         if with_test:
-            test_accuracy = float(self._accuracy(
+            test_accuracy, test_classes = self._class_accuracies(
                 trainer, self.test_images, self.test_labels
-            ))
+            )
         elapsed = time.perf_counter() - started
         self._completed += 1
         self._elapsed_total += elapsed
-        return float(validation_accuracy), test_accuracy, elapsed
+        return {
+            "validation_accuracy": float(validation_accuracy),
+            "test_accuracy": test_accuracy,
+            "cluster_partition_id": self.cluster_partition_id,
+            "seconds": elapsed,
+            "validation_curve": tuple(validation_curve) if track_validation else None,
+            "train_curve": (tuple(a / 100 for a in trainer.epoch_accuracy_log)
+                            if track_validation else None),
+            "validation_class_accuracies": validation_classes,
+            "test_class_accuracies": test_classes,
+            "final_phase": trainer.W.detach().cpu(),
+        }
 
-    def evaluate_trial(self, columns, trial, *, with_test=False):
+    def evaluate_trial(self, columns, trial, *, with_test=False,
+                       track_validation=False, keep_final_phase=False):
         """マスクを1つの試行（初期TPと学習の乱数）で学習し、精度を返す。
 
         Args:
             columns: MLPへ入力するCCD画素。
             trial (~modules_basic.trials.Trial): 使う試行。
             with_test (bool): ``True`` ならテスト精度も測る。
+            track_validation (bool): ``True`` ならエポックごとに検証精度を測り、
+                ``validation_curve`` と ``train_curve`` に入れる。検証の撮影が
+                エポック数だけ増える。
+            keep_final_phase (bool): ``True`` なら学習後のTPを ``final_phase`` に入れる。
 
         Returns:
-            TrialResult: 検証精度、テスト精度、クラスタ分割ID、秒数。
+            TrialResult: 検証精度、テスト精度、クラスタ分割ID、秒数など。
         """
-        validation, test, elapsed = self._run(
-            columns, trial.training_seed, trial.phase_seed, with_test
-        )
-        return TrialResult(
-            trial_index=trial.index,
-            validation_accuracy=validation,
-            test_accuracy=test,
-            cluster_partition_id=self.cluster_partition_id,
-            seconds=elapsed,
-        )
+        values = self._run(columns, trial.training_seed, trial.phase_seed, with_test,
+                           track_validation=track_validation)
+        if not keep_final_phase:
+            values["final_phase"] = None
+        return TrialResult(trial_index=trial.index, **values)
 
     def evaluate(self, columns, seed, label=""):
         """初期TPを固定したまま、マスクの検証精度（0～1）を返す。"""
-        accuracy, _, _ = self._run(columns, seed, None, with_test=False)
-        return accuracy
+        return self._run(columns, seed, None, with_test=False)["validation_accuracy"]
 
     def evaluate_with_test(self, columns, seed, label=""):
         """初期TPを固定したまま、検証精度とテスト精度を返す。"""
-        accuracy, test_accuracy, _ = self._run(columns, seed, None, with_test=True)
-        return accuracy, test_accuracy
+        values = self._run(columns, seed, None, with_test=True)
+        return values["validation_accuracy"], values["test_accuracy"]

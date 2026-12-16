@@ -71,14 +71,21 @@ def check_trial_groups():
     段階3の比較は、他のどの段階とも重なってはいけない。ただし
     ``config.COMPARISON_ALLOW_SEARCH_OVERLAP`` が ``True`` なら、段階3の比較と
     探索の重なりだけは止めずに警告する。
+
+    初期TPで画素を選ぶ方式の検証（``SELECTION_COMPARISON_TRIALS``）は、
+    探索と段階2の最終確認に重なってはいけない。どれとも独立した比較なので、
+    段階3の比較との重なりは問わない。
     """
     search = set(config.PIXEL_COUNT_TRIALS) | set(config.COORD_EVAL_TRIALS)
     final = set(config.COORD_FINAL_TRIALS)
     comparison = set(config.COMPARISON_TRIALS)
+    selection = set(config.SELECTION_COMPARISON_TRIALS)
     overlaps = {
         "COORD_FINAL_TRIALS と探索": final & search,
         "COMPARISON_TRIALS と探索": comparison & search,
         "COMPARISON_TRIALS と COORD_FINAL_TRIALS": comparison & final,
+        "SELECTION_COMPARISON_TRIALS と探索": selection & search,
+        "SELECTION_COMPARISON_TRIALS と COORD_FINAL_TRIALS": selection & final,
     }
     for name, overlap in overlaps.items():
         if not overlap:

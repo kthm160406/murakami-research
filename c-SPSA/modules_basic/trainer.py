@@ -50,7 +50,6 @@ r"""c-SPSA による学習ループ。
 数時間かかるため、途中で止まっても失うのを最大1エポックにする。
 乱数の状態まで戻すので、simでは止めずに学習した場合と同じ結果になる。
 """
-import math
 import os
 import random
 from pathlib import Path
@@ -65,6 +64,7 @@ from . import config, visualize
 from .classifier import MLPClassifier, gather_pixels
 from .clustering import ClusterScheduler, build_clusters, cluster_partition_id
 from .datasets import make_subset
+from .initial_tp_selection import initial_phase
 from .optics import quantize_phase
 from .pixel_selection import select_random_pixels
 from .spsa import cluster_perturbation, gain_sequences
@@ -132,6 +132,7 @@ class Trainer:
         classifier (~modules_basic.classifier.MLPClassifier): MLP分類器。
         loss_log (list[float]): **バッチごと** の損失。
         accuracy_log (list[float]): **バッチ時点** での累積訓練精度 [%]。
+        epoch_accuracy_log (list[float]): **エポックごと** の訓練精度 [%]。
         best_accuracy (float): エポック単位の訓練精度の最大値。
         step (int): 累積ステップ数。エポックを跨いで連続。
         resumed_from_epoch (int or None): 途中経過から再開したとき、再開時点で
@@ -162,18 +163,13 @@ class Trainer:
         # 専用Generatorを使い、MLPやピクセル選択の乱数から独立させる。
         # 同じシードでもCPUとGPUでは乱数列が違うため、常にCPUで作ってから移す。
         # こうするとGPU機で回しても初期TPとクラスタ分割がCPU機と一致する。
+        # 学習前に初期TPで画素を選ぶ方式（initial_tp_selection）と同じ初期TPに
+        # なるよう、作り方は initial_phase の1か所にまとめている。
         phase_seed = (
             getattr(config, "INITIAL_PHASE_SEED", None)
             if initial_phase_seed is _FROM_CONFIG else initial_phase_seed
         )
-        phase_generator = None
-        if phase_seed is not None:
-            phase_generator = torch.Generator(device="cpu")
-            phase_generator.manual_seed(phase_seed)
-        self.W = (
-            torch.rand(config.SLM_SIZE, config.SLM_SIZE, generator=phase_generator)
-            * 2 * math.pi
-        ).to(config.DEVICE)
+        self.W = initial_phase(phase_seed)
         self.initial_phase_seed = phase_seed
         self._log(f"[TRAIN] 初期TPシード: {phase_seed}")
         self.velocity = torch.zeros_like(self.W)
@@ -221,6 +217,7 @@ class Trainer:
         # ログ
         self.loss_log = []
         self.accuracy_log = []
+        self.epoch_accuracy_log = []
         self.best_accuracy = 0.0
         self.step = 0
         self.resumed_from_epoch = None
@@ -239,13 +236,22 @@ class Trainer:
     # 公開API
     # ---------------------------------------------------------
 
-    def run(self, epochs, checkpoint_path=None):
+    def run(self, epochs, checkpoint_path=None, on_epoch_end=None):
         """指定エポック数の学習を実行する。
 
         Args:
             epochs (int): 学習エポック数。エポック番号は1始まり。
             checkpoint_path (pathlib.Path, optional): 途中経過の保存先。渡すと
                 エポックが終わるたびに保存し、ファイルが既にあればその続きから学習する。
+            on_epoch_end (Callable[[int, Trainer], None], optional): エポックが
+                終わるたびに ``on_epoch_end(epoch, trainer)`` を呼ぶ（途中経過の
+                保存より前）。エポックごとの検証精度を測るのに使う。途中経過から
+                再開したときは、済んでいたエポックについては呼ばれない。
+
+        Note:
+            ``on_epoch_end`` の中で学習の乱数を消費すると、呼ばない場合と結果が
+            変わる。:meth:`predict` は Dropout を切って撮影するだけなので、
+            simでは乱数を消費しない。
 
         Raises:
             RuntimeError: 保存済みの途中経過が今の学習と条件（初期TP・座標・
@@ -256,6 +262,8 @@ class Trainer:
             first_epoch = self._load_checkpoint(checkpoint_path, epochs) + 1
         for epoch in range(first_epoch, epochs + 1):
             self._run_epoch(epoch)
+            if on_epoch_end is not None:
+                on_epoch_end(epoch, self)
             if checkpoint_path is not None:
                 self._save_checkpoint(checkpoint_path, epoch, epochs)
 
@@ -334,6 +342,7 @@ class Trainer:
             "classifier_optim": self.classifier_optim.state_dict(),
             "loss_log": list(self.loss_log),
             "accuracy_log": list(self.accuracy_log),
+            "epoch_accuracy_log": list(self.epoch_accuracy_log),
             "best_accuracy": self.best_accuracy,
             "step": self.step,
             "rng": _rng_state(),
@@ -369,6 +378,8 @@ class Trainer:
         self.classifier_optim.load_state_dict(state["classifier_optim"])
         self.loss_log = list(state["loss_log"])
         self.accuracy_log = list(state["accuracy_log"])
+        # この項目を足す前に保存した途中経過には無い。
+        self.epoch_accuracy_log = list(state.get("epoch_accuracy_log", []))
         self.best_accuracy = state["best_accuracy"]
         self.step = state["step"]
         _set_rng_state(state["rng"])
@@ -433,6 +444,7 @@ class Trainer:
         self._log(f"[TRAIN] Epoch {epoch} 終了: loss={loss_sum / len(loader):.4f}  "
                   f"acc={epoch_accuracy:.2f}%  撮影累計={self.optical.call_count}枚")
 
+        self.epoch_accuracy_log.append(epoch_accuracy)
         if epoch_accuracy > self.best_accuracy:
             self.best_accuracy = epoch_accuracy
 

@@ -469,6 +469,27 @@ COORD_REBO_SEED = PIXEL_COORD_RANDOM_SEED + 100
 COORD_FINAL_TOP_MASKS = 10
 
 # ============================================================
+# 初期TPの強度で入力ピクセルを選ぶ方式の検証（compare_pixel_selection.py）
+# ============================================================
+#
+# 学習前に初期TPで訓練画像を撮り、Fisher 比の高いCCD画素をMLPの入力にする方式を
+# ランダム座標と比べる（c-SPSA/plans/initial_tp_pixel_selection.md）。
+
+#: 実験 E1 に使う試行。どの探索・最終確認にも使っていない連番に固定し、
+#: 結果を見てから変えない。
+SELECTION_COMPARISON_TRIALS = tuple(range(41, 61))
+
+#: 選ぶのに使う画像の枚数（1クラスあたり）。学習の母集団の各クラス先頭から取る。
+SELECTION_IMAGES_PER_CLASS = 300
+
+#: fisher_dist・fisher_pair・fisher_mismatch で、選んだ画素どうしに求める
+#: チェビシェフ距離 [px]。先輩版の FISHER_MIN_DIST と同じ値（スペックル約9px）。
+SELECTION_MIN_DIST = 10
+
+#: fisher_mismatch で選ぶのに使う初期TPのシード = 試行の初期TPシード + この値。
+SELECTION_MISMATCH_SEED_OFFSET = 10000
+
+# ============================================================
 # 入出力ディレクトリ
 # ============================================================
 
