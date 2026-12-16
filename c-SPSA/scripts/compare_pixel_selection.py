@@ -411,6 +411,8 @@ def comparisons(methods):
     pairs = [(m, BASELINE) for m in methods if m != BASELINE and BASELINE in methods]
     if "fisher_dist" in methods and "fisher_mismatch" in methods:
         pairs.append(("fisher_dist", "fisher_mismatch"))
+    if "lda_greedy" in methods and "fisher_pair" in methods:
+        pairs.append(("lda_greedy", "fisher_pair"))
     return pairs
 
 
