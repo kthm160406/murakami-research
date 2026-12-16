@@ -34,8 +34,17 @@ CCD画素の上位 N 個をMLPの入力にする。BO（段階2）のように�
                              高い画素を1つずつ取る（間隔の制約あり）
 ``fisher_mismatch``          ``fisher_dist`` と同じ選び方を、**別の初期TP**
                              （シード + ``mismatch_seed_offset``）の強度で行う
+``mrmr``                     関連が強く、選んだ画素との相関が弱い画素を順に取る
+                             （:func:`select_mrmr`）
+``lda_greedy``               選んだ画素の組の判別力（LDA の基準）が最も増える
+                             画素を1つずつ足す（:func:`select_lda_greedy`）
 ``optimized``                呼び出し側が渡した座標（段階2の採用マスク）
 ============================ ================================================
+
+``fisher_top`` などは画素を1つずつ独立に採点するため、同じ動きをする画素
+（画像をまたいだ強度の相関が強い画素）を重ねて選びやすい。実測TMのsimでは、
+初期TPでの上位52画素どうしの相関は平均0.6、実効的な次元は約2.5しかなかった。
+``mrmr`` と ``lda_greedy`` は、選んだ画素との重なりを考えて選ぶ。
 
 どの方式も高い順に貪欲に取るので、少ない N の選択は多い N の選択の先頭と
 一致する（段階1のランダム座標と同じ入れ子の性質）。間隔の制約で N 個
@@ -65,10 +74,16 @@ EPSILON = 1e-8
 
 #: :func:`select_columns` が受け付ける方式名。
 METHODS = ("random", "fisher_top", "fisher_dist", "fisher_pair",
-           "fisher_mismatch", "optimized")
+           "fisher_mismatch", "mrmr", "lda_greedy", "optimized")
 
 #: 初期TPの強度で選ぶ方式（撮影が必要な方式）。
-FISHER_METHODS = ("fisher_top", "fisher_dist", "fisher_pair", "fisher_mismatch")
+FISHER_METHODS = ("fisher_top", "fisher_dist", "fisher_pair", "fisher_mismatch",
+                  "mrmr", "lda_greedy")
+
+#: :func:`select_lda_greedy` のクラス内共分散の対角に足すリッジ（各画素の
+#: クラス内分散に対する比）。強く相関した画素どうしで逆行列が不安定に
+#: なるのを防ぐ。画素ごとの分散に比例させるので、強度の尺度によらない。
+LDA_RIDGE = 1e-2
 
 
 def initial_phase(seed):
@@ -275,6 +290,121 @@ def select_pairwise(pair_scores, n, min_dist):
     return torch.tensor(chosen, dtype=torch.long)
 
 
+def _standardized(features):
+    """画素ごとに、全画像での平均0・標準偏差1にそろえた float64 の強度を返す。
+
+    強度が一定の画素（標準偏差0）は0のままにする。
+    """
+    values = torch.as_tensor(features).detach().to("cpu", torch.float64)
+    std = values.std(dim=0, unbiased=False)
+    return (values - values.mean(dim=0)) / torch.where(std > 0, std, torch.ones_like(std))
+
+
+def select_mrmr(features, labels, n):
+    r"""mRMR（関連が最大で冗長が最小）の考え方で ``n`` 個の画素を選ぶ。
+
+    関連には :func:`fisher_scores` の :math:`F(p)` を、冗長には選んだ画素との
+    相関係数の絶対値（全画像で計算）の平均を使い、その比
+    :math:`F(p) / \overline{|r(p, s)|}` が最大の画素を順に取る
+    （Ding & Peng の FCQ 型）。1個目は :math:`F(p)` が最大の画素。
+
+    Args:
+        features (torch.Tensor): ``(画像数, CCD_SIZE**2)`` の強度。
+        labels (torch.Tensor): ``(画像数,)`` のラベル。
+        n (int): 選ぶ画素数。
+
+    Returns:
+        torch.Tensor: 選んだ順の画素番号 ``(n,)``、dtype ``int64``。
+    """
+    if n < 1:
+        raise ValueError(f"n は1以上にしてください: {n}")
+    relevance = fisher_scores(features, labels)
+    z = _standardized(features)
+    count = len(z)
+    redundancy = torch.zeros(z.shape[1], dtype=torch.float64)
+    chosen = []
+    available = torch.ones(z.shape[1], dtype=torch.bool)
+    for k in range(n):
+        if k == 0:
+            score = relevance.clone()
+        else:
+            score = relevance / (redundancy / k + 1e-12)
+        score[~available] = -math.inf
+        pixel = int(torch.argmax(score))
+        chosen.append(pixel)
+        available[pixel] = False
+        redundancy += (z.T @ z[:, pixel] / count).abs()
+    return torch.tensor(chosen, dtype=torch.long)
+
+
+def select_lda_greedy(features, labels, n, ridge=None):
+    r"""選んだ画素の組の判別力が最も増える画素を、1つずつ足して ``n`` 個選ぶ。
+
+    判別力は線形判別分析の基準 :math:`J(S) = \mathrm{tr}(S_W^{-1} S_B)`
+    （:math:`S_W`・:math:`S_B` は選んだ画素の組 :math:`S` のクラス内・クラス間
+    共分散）とする。画素 :math:`j` を足したときの増分は、選んだ画素で説明できる
+    分を差し引いた「残りの」クラス間の差と分散の比になり、全候補について
+    まとめて計算できる。すでに選んだ画素と同じ動きをする画素は残りがほとんど
+    無いので選ばれない。1個目は Fisher 比が最大の画素とほぼ同じになる。
+
+    強度は画素ごとに標準化し、クラス内共分散の対角に
+    ``ridge`` × （その画素のクラス内分散）を足す。
+
+    Args:
+        features (torch.Tensor): ``(画像数, CCD_SIZE**2)`` の強度。
+        labels (torch.Tensor): ``(画像数,)`` のラベル。
+        n (int): 選ぶ画素数。
+        ridge (float, optional): 省略すると :data:`LDA_RIDGE`。
+
+    Returns:
+        torch.Tensor: 選んだ順の画素番号 ``(n,)``、dtype ``int64``。
+    """
+    if n < 1:
+        raise ValueError(f"n は1以上にしてください: {n}")
+    ridge = LDA_RIDGE if ridge is None else ridge
+    z = _standardized(features)
+    labels = torch.as_tensor(labels).detach().cpu()
+    count = len(z)
+    within = z.clone()
+    between = []
+    for class_id in range(config.NUM_CLASSES):
+        rows = labels == class_id
+        mean = z[rows].mean(dim=0)
+        within[rows] -= mean
+        between.append(math.sqrt(rows.sum().item() / count) * mean)
+    between = torch.stack(between, dim=1)              # (画素数, クラス数)
+    within_var = (within ** 2).mean(dim=0)
+    regularized_var = within_var * (1 + ridge)
+    cross = []                                         # 選んだ画素とのクラス内共分散
+    chosen = []
+    for _ in range(n):
+        if chosen:
+            w = torch.stack(cross)                     # (k, 画素数)
+            block = w[:, chosen] + torch.diag(ridge * within_var[chosen])
+            a = torch.linalg.solve(block, w)
+            residual_var = regularized_var - (w * a).sum(dim=0)
+            residual_mean = between - a.T @ between[chosen]
+        else:
+            residual_var = regularized_var
+            residual_mean = between
+        gain = (residual_mean ** 2).sum(dim=1) / residual_var.clamp_min(1e-12)
+        gain[chosen] = -math.inf
+        pixel = int(torch.argmax(gain))
+        chosen.append(pixel)
+        cross.append(within.T @ within[:, pixel] / count)
+    return torch.tensor(chosen, dtype=torch.long)
+
+
+def effective_dimension(features, columns):
+    """選んだ画素の強度の実効的な次元数（相関行列の固有値の参加率）。
+
+    すべて独立なら画素数、すべて同じ動きなら1になる。冗長さの目安。
+    """
+    z = _standardized(torch.as_tensor(features)[:, list(columns)])
+    eigenvalues = torch.linalg.eigvalsh(z.T @ z / len(z)).clamp_min(0)
+    return float(eigenvalues.sum() ** 2 / (eigenvalues ** 2).sum())
+
+
 def _half_width(profile):
     """原点で1に正規化した自己相関の片側プロファイルから、半値全幅を求める。"""
     below = np.nonzero(profile < 0.5)[0]
@@ -347,6 +477,7 @@ class InitialTpSelector:
         labels (torch.Tensor): そのラベル。
         trial (~modules_basic.trials.Trial): 試行。
         min_dist (int): ``fisher_dist``・``fisher_pair``・``fisher_mismatch`` の間隔 [px]。
+            ``mrmr``・``lda_greedy`` は冗長さを自分で考えるので使わない。
         mismatch_seed_offset (int): ``fisher_mismatch`` の初期TPシードのずれ。
         batch_size (int): 1回に光学系へ渡す画像数。
         optimized_columns (Sequence[int], optional): ``optimized`` 方式の座標。
@@ -425,6 +556,10 @@ class InitialTpSelector:
         seed = self.phase_seed_for(method)
         if method == "fisher_pair":
             columns = select_pairwise(self.pair_scores(seed), n, self.min_dist)
+        elif method == "mrmr":
+            columns = select_mrmr(self.features(seed), self.labels, n)
+        elif method == "lda_greedy":
+            columns = select_lda_greedy(self.features(seed), self.labels, n)
         else:
             min_dist = 0 if method == "fisher_top" else self.min_dist
             columns = select_dispersed(self.scores(seed), n, min_dist)

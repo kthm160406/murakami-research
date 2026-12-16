@@ -33,10 +33,13 @@ from modules_basic import config  # noqa: E402
 from modules_basic.datasets import split_search_data  # noqa: E402
 from modules_basic.initial_tp_selection import (  # noqa: E402
     InitialTpSelector,
+    effective_dimension,
     fisher_scores,
     initial_phase,
     pairwise_fisher_scores,
     select_dispersed,
+    select_lda_greedy,
+    select_mrmr,
     select_pairwise,
     selection_images,
     speckle_size,
@@ -187,6 +190,55 @@ class SelectionRuleTest(unittest.TestCase):
             select_pairwise(self.pair_scores, 2, 8)
 
 
+class RedundancyAwareSelectionTest(unittest.TestCase):
+    """mrmr と lda_greedy は、選んだ画素と同じ動きをする画素を重ねて選ばない。"""
+
+    def setUp(self):
+        generator = torch.Generator().manual_seed(7)
+        labels = torch.arange(2).repeat_interleave(200)
+        signal = labels.double() * 2 - 1
+        noise = torch.randn(400, 10, generator=generator, dtype=torch.float64)
+        features = noise.clone()
+        # 画素0と1はほぼ同じで、どちらも一番見分けやすい。
+        features[:, 0] = 2.0 * signal + 0.3 * noise[:, 0]
+        features[:, 1] = features[:, 0] + 0.01 * noise[:, 1]
+        # 画素2は少し弱いが、画素0・1とは独立に見分けられる。
+        features[:, 2] = 1.2 * signal + 1.0 * noise[:, 2]
+        self.features, self.labels = features, labels
+        self.patch = mock.patch.object(config, "NUM_CLASSES", 2)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+
+    def test_skips_duplicated_pixel(self):
+        top = select_dispersed(fisher_scores(self.features, self.labels), 3, 0).tolist()
+        self.assertEqual(sorted(top[:2]), [0, 1])  # 上から取ると重複した2つを取る
+        chosen = select_lda_greedy(self.features, self.labels, 2).tolist()
+        self.assertIn(chosen[0], (0, 1))
+        self.assertEqual(chosen[1], 2)
+
+    def test_mrmr_is_less_redundant_than_top(self):
+        # mRMR（FCQ型）は冗長さを相関係数で測るので、クラス信号による相関まで
+        # 冗長と数え、関連の差が大きいと重複を避けきれないことがある。
+        # ここでは上から取るより冗長さが下がることだけを確かめる。
+        top = select_dispersed(fisher_scores(self.features, self.labels), 4, 0).tolist()
+        chosen = select_mrmr(self.features, self.labels, 4).tolist()
+        self.assertGreaterEqual(effective_dimension(self.features, chosen),
+                                effective_dimension(self.features, top))
+
+    def test_nested(self):
+        for select in (select_mrmr, select_lda_greedy):
+            small = select(self.features, self.labels, 3).tolist()
+            large = select(self.features, self.labels, 6).tolist()
+            self.assertEqual(large[:3], small)
+            self.assertEqual(len(set(large)), 6)
+
+    def test_effective_dimension(self):
+        self.assertAlmostEqual(effective_dimension(self.features, [0, 1]), 1.0, places=3)
+        self.assertGreater(effective_dimension(self.features, [3, 4, 5, 6]), 3.5)
+
+
 class SmallSimTest(unittest.TestCase):
     """小さなsimで、実際に撮影・学習する。"""
 
@@ -211,7 +263,8 @@ class SmallSimTest(unittest.TestCase):
                 selector = InitialTpSelector(optical, images, labels, trial, min_dist=2,
                                              mismatch_seed_offset=10000, batch_size=4)
                 states = (torch.get_rng_state(), np.random.get_state()[1].copy())
-                for method in ("fisher_top", "fisher_dist", "fisher_pair", "fisher_mismatch"):
+                for method in ("fisher_top", "fisher_dist", "fisher_pair", "fisher_mismatch",
+                               "mrmr", "lda_greedy"):
                     selector.select(method, 4)
                 self.assertTrue(torch.equal(states[0], torch.get_rng_state()))
                 self.assertTrue(np.array_equal(states[1], np.random.get_state()[1]))
@@ -260,7 +313,8 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(first, second)
 
     def test_resume_gives_same_records(self):
-        methods = ["random", "fisher_top", "fisher_dist", "fisher_pair", "fisher_mismatch"]
+        methods = ["random", "fisher_top", "fisher_dist", "fisher_pair", "fisher_mismatch",
+                   "mrmr", "lda_greedy"]
         with TemporaryDirectory() as directory:
             root = Path(directory)
             with sim_fixture.small_sim(root, compare_pixel_selection):

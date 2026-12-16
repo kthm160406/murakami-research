@@ -286,7 +286,9 @@ def run_comparison(evaluator, optical, images, labels, trials, options, results_
                     "columns_in_selection_order": columns,
                     "selection_phase_seed": selection.selection_phase_seed,
                     "training_phase_seed": trial.phase_seed,
-                    "min_dist": options["min_dist"] if method in FISHER_METHODS else None,
+                    "min_dist": (options["min_dist"]
+                                 if method in ("fisher_dist", "fisher_pair", "fisher_mismatch")
+                                 else None),
                     "speckle_px": selection.speckle_px,
                 }, ensure_ascii=False, indent=2), encoding="utf-8")
                 np.save(directory / "scores_initial.npy", initial_scores.astype(np.float32))
