@@ -1,0 +1,23 @@
+{
+  "method": "lda_greedy",
+  "input_pixels": 12,
+  "trial_index": 8,
+  "columns_in_selection_order": [
+    9676,
+    16313,
+    10127,
+    4045,
+    4854,
+    6347,
+    5419,
+    15607,
+    6680,
+    15966,
+    3507,
+    476
+  ],
+  "selection_phase_seed": 20260836,
+  "training_phase_seed": 20260836,
+  "min_dist": null,
+  "speckle_px": 1.0548781677844872
+}

@@ -1,0 +1,172 @@
+[LOG] 実行ログ: C:\Users\murakami\murakami-research\c-SPSA\results\pixel_selection_comparison_Nslm128_Nccd128_20261216_164056_098728\execution_log.txt
+[LOG] 開始時刻: 2026-12-16T16:40:56+09:00
+[WARN] COMPARISON_TRIALS と探索 の試行番号が重なっています: [1, 3]。探索に使った試行では最適化座標の精度が高く出ます
+[SETUP] 結果: C:\Users\murakami\murakami-research\c-SPSA\results\pixel_selection_comparison_Nslm128_Nccd128_20261216_164056_098728
+[SETUP] 方式 ['random', 'fisher_pair']  画素数 [52]
+[SETUP] 試行 20回（[61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80]）  学習 40回（済み 0回）  デバイス cuda  スレッド 8
+[SETUP] 間隔 10px  選ぶのに使う画像 300枚/クラス  エポックごとの検証 あり
+[REPRODUCE] 実行コマンド:
+            uv run python c-SPSA\scripts\compare_pixel_selection.py --resume C:\Users\murakami\murakami-research\c-SPSA\results\pixel_selection_comparison_Nslm128_Nccd128_20261216_164056_098728
+[REPRODUCE] 対応する主要config:
+            options = {'methods': ['random', 'fisher_pair'],
+                       'pixel_counts': [52],
+                       'trial_indices': [61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
+                                         80],
+                       'min_dist': 10,
+                       'selection_images_per_class': 300,
+                       'mismatch_seed_offset': 10000,
+                       'track_validation': True,
+                       'optimized': None}
+            TRIAL_PHASE_SEED_BASE = 20260829
+            TRIAL_TRAINING_SEED_BASE = 9000
+            TRIAL_PIXEL_SEED_BASE = 1000
+            mode = "sim"
+            tm = "6170a77e2f207bc6"
+            device = "cuda"
+            slm_size = 128
+            ccd_size = 128
+            num_classes = 4
+            num_clusters = 3
+            cluster_kmeans_seed = 42
+            epochs = 20
+            train_size_per_class = 300
+            validation_size_per_class = 980
+            test_size_per_class = 980
+            batch_size = 16
+            classifier_hidden_dims = [32]
+            classifier_dropout = 0.0
+            classifier_lr = 0.001
+            spsa = [10, 0.602, 0.101, 0.5, 0.15, 0.9, 2.0]
+            trial_seed_bases = [20260829, 9000, 1000]
+[REPRODUCE] 全条件は settings.json にも保存しています
+
+[DATA] MNISTを読み込んでいます...
+[DATA] 候補学習の母集団: 1クラス4943枚から毎エポック300枚を再サンプリング
+[DATA] 検証3920枚は学習母集団と重複なし / テスト3920枚は探索の判断に使わない
+[DATA] 選ぶのに使う画像: 学習の母集団の各クラス先頭 300枚（計1200枚、検証・テストは使わない）
+[OPTICS] 実測TMを読み込みました: torch.Size([16384, 16384])
+[SETUP] 評価方法: TP非固定・候補ごとにc-SPSA学習（20epoch / 学習1200枚 / 検証3920枚 / テスト3920枚 / 1回51920撮影）
+[SELECT] 試行61: 初期TPシード 20260889  スペックルの大きさ（自己相関の半値全幅）1.05px
+[JOINT] 初期TPシード=20260889  クラスタ分割ID: d84f9b92a3c0b878
+[RUN] 試行61  N=52  random: 検証=95.89%  テスト=96.22%  time=50s  [1/40 平均50s 残り約0.5h]
+[RUN] 試行61  N=52  fisher_pair: 検証=95.77%  テスト=96.33%  time=49s  [2/40 平均49s 残り約0.5h]
+[SELECT] 試行62: 初期TPシード 20260890  スペックルの大きさ（自己相関の半値全幅）1.05px
+[JOINT] 初期TPシード=20260890  クラスタ分割ID: 493d87366ad436e6
+[RUN] 試行62  N=52  random: 検証=95.43%  テスト=96.51%  time=48s  [3/40 平均49s 残り約0.5h]
+[RUN] 試行62  N=52  fisher_pair: 検証=96.84%  テスト=96.86%  time=49s  [4/40 平均49s 残り約0.5h]
+[SELECT] 試行63: 初期TPシード 20260891  スペックルの大きさ（自己相関の半値全幅）1.05px
+[JOINT] 初期TPシード=20260891  クラスタ分割ID: fdaee9140491976e
+[RUN] 試行63  N=52  random: 検証=95.89%  テスト=95.69%  time=49s  [5/40 平均49s 残り約0.5h]
+[RUN] 試行63  N=52  fisher_pair: 検証=96.84%  テスト=96.96%  time=49s  [6/40 平均49s 残り約0.5h]
+[SELECT] 試行64: 初期TPシード 20260892  スペックルの大きさ（自己相関の半値全幅）1.06px
+[JOINT] 初期TPシード=20260892  クラスタ分割ID: 48dc074396eed0bb
+[RUN] 試行64  N=52  random: 検証=95.82%  テスト=95.69%  time=49s  [7/40 平均49s 残り約0.4h]
+[RUN] 試行64  N=52  fisher_pair: 検証=96.66%  テスト=96.73%  time=48s  [8/40 平均49s 残り約0.4h]
+[SELECT] 試行65: 初期TPシード 20260893  スペックルの大きさ（自己相関の半値全幅）1.05px
+[JOINT] 初期TPシード=20260893  クラスタ分割ID: bb2f5b9f25c325c2
+[RUN] 試行65  N=52  random: 検証=95.23%  テスト=95.74%  time=49s  [9/40 平均49s 残り約0.4h]
+[RUN] 試行65  N=52  fisher_pair: 検証=96.73%  テスト=97.02%  time=49s  [10/40 平均49s 残り約0.4h]
+[SELECT] 試行66: 初期TPシード 20260894  スペックルの大きさ（自己相関の半値全幅）1.05px
+[JOINT] 初期TPシード=20260894  クラスタ分割ID: ece8e8cd454b16bb
+[RUN] 試行66  N=52  random: 検証=95.13%  テスト=95.36%  time=49s  [11/40 平均49s 残り約0.4h]
+[RUN] 試行66  N=52  fisher_pair: 検証=96.63%  テスト=96.94%  time=48s  [12/40 平均49s 残り約0.4h]
+[SELECT] 試行67: 初期TPシード 20260895  スペックルの大きさ（自己相関の半値全幅）1.06px
+[JOINT] 初期TPシード=20260895  クラスタ分割ID: 7761f03b2e0cb8c9
+[RUN] 試行67  N=52  random: 検証=95.92%  テスト=95.99%  time=43s  [13/40 平均48s 残り約0.4h]
+[RUN] 試行67  N=52  fisher_pair: 検証=97.02%  テスト=96.76%  time=27s  [14/40 平均47s 残り約0.3h]
+[SELECT] 試行68: 初期TPシード 20260896  スペックルの大きさ（自己相関の半値全幅）1.05px
+[JOINT] 初期TPシード=20260896  クラスタ分割ID: f5dd64a795d96bcf
+[RUN] 試行68  N=52  random: 検証=96.17%  テスト=95.69%  time=27s  [15/40 平均45s 残り約0.3h]
+[RUN] 試行68  N=52  fisher_pair: 検証=96.81%  テスト=96.79%  time=27s  [16/40 平均44s 残り約0.3h]
+[SELECT] 試行69: 初期TPシード 20260897  スペックルの大きさ（自己相関の半値全幅）1.06px
+[JOINT] 初期TPシード=20260897  クラスタ分割ID: 8c679fe2095c3f80
+[RUN] 試行69  N=52  random: 検証=95.97%  テスト=95.61%  time=27s  [17/40 平均43s 残り約0.3h]
+[RUN] 試行69  N=52  fisher_pair: 検証=96.56%  テスト=97.45%  time=27s  [18/40 平均42s 残り約0.3h]
+[SELECT] 試行70: 初期TPシード 20260898  スペックルの大きさ（自己相関の半値全幅）1.06px
+[JOINT] 初期TPシード=20260898  クラスタ分割ID: 2ed16e004f77da06
+[RUN] 試行70  N=52  random: 検証=95.69%  テスト=95.41%  time=27s  [19/40 平均41s 残り約0.2h]
+[RUN] 試行70  N=52  fisher_pair: 検証=96.58%  テスト=96.45%  time=27s  [20/40 平均41s 残り約0.2h]
+[SELECT] 試行71: 初期TPシード 20260899  スペックルの大きさ（自己相関の半値全幅）1.05px
+[JOINT] 初期TPシード=20260899  クラスタ分割ID: ca1008c1e1e01db8
+[RUN] 試行71  N=52  random: 検証=95.59%  テスト=95.77%  time=27s  [21/40 平均40s 残り約0.2h]
+[RUN] 試行71  N=52  fisher_pair: 検証=96.63%  テスト=96.53%  time=27s  [22/40 平均39s 残り約0.2h]
+[SELECT] 試行72: 初期TPシード 20260900  スペックルの大きさ（自己相関の半値全幅）1.05px
+[JOINT] 初期TPシード=20260900  クラスタ分割ID: b790092bbfc94d1c
+[RUN] 試行72  N=52  random: 検証=95.66%  テスト=95.69%  time=27s  [23/40 平均39s 残り約0.2h]
+[RUN] 試行72  N=52  fisher_pair: 検証=96.86%  テスト=97.12%  time=27s  [24/40 平均38s 残り約0.2h]
+[SELECT] 試行73: 初期TPシード 20260901  スペックルの大きさ（自己相関の半値全幅）1.05px
+[JOINT] 初期TPシード=20260901  クラスタ分割ID: a03e2edf624c06c5
+[RUN] 試行73  N=52  random: 検証=95.92%  テスト=96.15%  time=27s  [25/40 平均38s 残り約0.2h]
+[RUN] 試行73  N=52  fisher_pair: 検証=96.94%  テスト=97.07%  time=27s  [26/40 平均38s 残り約0.1h]
+[SELECT] 試行74: 初期TPシード 20260902  スペックルの大きさ（自己相関の半値全幅）1.06px
+[JOINT] 初期TPシード=20260902  クラスタ分割ID: b57e794f630dede4
+[RUN] 試行74  N=52  random: 検証=94.90%  テスト=95.71%  time=27s  [27/40 平均37s 残り約0.1h]
+[RUN] 試行74  N=52  fisher_pair: 検証=96.66%  テスト=96.76%  time=27s  [28/40 平均37s 残り約0.1h]
+[SELECT] 試行75: 初期TPシード 20260903  スペックルの大きさ（自己相関の半値全幅）1.06px
+[JOINT] 初期TPシード=20260903  クラスタ分割ID: f0d6993033a5621a
+[RUN] 試行75  N=52  random: 検証=95.89%  テスト=95.38%  time=27s  [29/40 平均36s 残り約0.1h]
+[RUN] 試行75  N=52  fisher_pair: 検証=96.86%  テスト=96.79%  time=27s  [30/40 平均36s 残り約0.1h]
+[SELECT] 試行76: 初期TPシード 20260904  スペックルの大きさ（自己相関の半値全幅）1.06px
+[JOINT] 初期TPシード=20260904  クラスタ分割ID: cfb7f3ec24dc4c08
+[RUN] 試行76  N=52  random: 検証=95.84%  テスト=96.84%  time=27s  [31/40 平均36s 残り約0.1h]
+[RUN] 試行76  N=52  fisher_pair: 検証=96.79%  テスト=96.96%  time=27s  [32/40 平均36s 残り約0.1h]
+[SELECT] 試行77: 初期TPシード 20260905  スペックルの大きさ（自己相関の半値全幅）1.05px
+[JOINT] 初期TPシード=20260905  クラスタ分割ID: 5c1f542989afdf34
+[RUN] 試行77  N=52  random: 検証=95.71%  テスト=95.84%  time=27s  [33/40 平均35s 残り約0.1h]
+[RUN] 試行77  N=52  fisher_pair: 検証=97.30%  テスト=96.96%  time=27s  [34/40 平均35s 残り約0.1h]
+[SELECT] 試行78: 初期TPシード 20260906  スペックルの大きさ（自己相関の半値全幅）1.06px
+[JOINT] 初期TPシード=20260906  クラスタ分割ID: 09388a4a422ea5e7
+[RUN] 試行78  N=52  random: 検証=96.33%  テスト=96.17%  time=27s  [35/40 平均35s 残り約0.0h]
+[RUN] 試行78  N=52  fisher_pair: 検証=96.99%  テスト=97.40%  time=27s  [36/40 平均35s 残り約0.0h]
+[SELECT] 試行79: 初期TPシード 20260907  スペックルの大きさ（自己相関の半値全幅）1.05px
+[JOINT] 初期TPシード=20260907  クラスタ分割ID: 8dcdcd645f48bb17
+[RUN] 試行79  N=52  random: 検証=95.26%  テスト=95.46%  time=27s  [37/40 平均34s 残り約0.0h]
+[RUN] 試行79  N=52  fisher_pair: 検証=96.33%  テスト=96.58%  time=27s  [38/40 平均34s 残り約0.0h]
+[SELECT] 試行80: 初期TPシード 20260908  スペックルの大きさ（自己相関の半値全幅）1.06px
+[JOINT] 初期TPシード=20260908  クラスタ分割ID: 7e6d142c8a53e3a5
+[RUN] 試行80  N=52  random: 検証=96.35%  テスト=96.48%  time=27s  [39/40 平均34s 残り約0.0h]
+[RUN] 試行80  N=52  fisher_pair: 検証=96.38%  テスト=96.51%  time=27s  [40/40 平均34s 残り約0.0h]
+[SAVE] C:\Users\murakami\murakami-research\c-SPSA\results\pixel_selection_comparison_Nslm128_Nccd128_20261216_164056_098728\summary.csv
+[SAVE] C:\Users\murakami\murakami-research\c-SPSA\results\pixel_selection_comparison_Nslm128_Nccd128_20261216_164056_098728\summary.txt
+
+初期TPで選んだ入力ピクセルとランダム座標の比較
+============================================
+
+環境: sim  デバイス: NVIDIA GeForce RTX 5080
+方式: random, fisher_pair
+画素数: 52
+試行: 61〜80（20回）
+間隔: 10px  選ぶのに使った画像: 300枚/クラス  fisher_mismatch のシードのずれ: 10000
+判断は検証精度で行い、テスト精度は記録だけ。
+差の信頼区間は t 分布の95%。
+スペックルの大きさ（初期TPの強度の自己相関の半値全幅）: 平均 1.05px（1.05〜1.06）
+
+■ 52画素
+--------------------
+random:
+  検証 20回  平均 95.73%  標準偏差 0.38  標準誤差 0.09  最低 94.90  最高 96.35  95%以上 19/20
+  テスト 20回  平均 95.87%  標準偏差 0.41  標準誤差 0.09  最低 95.36  最高 96.84
+  95%に届いたエポック 平均 11.45（届かなければ 21 として計算）
+  クラス別テスト精度 0: 97.62%  1: 98.69%  2: 93.04%  3: 94.13%
+  F(p)（選んだ画素の平均）学習前 0.8471 → 学習後 1.151  全画素比 1.05 → 1.36  順位相関 0.529  上位52画素の重なり 16.5
+fisher_pair:
+  検証 20回  平均 96.71%  標準偏差 0.31  標準誤差 0.07  最低 95.77  最高 97.30  95%以上 20/20
+  テスト 20回  平均 96.85%  標準偏差 0.29  標準誤差 0.07  最低 96.33  最高 97.45
+  95%に届いたエポック 平均 4.75（届かなければ 21 として計算）
+  クラス別テスト精度 0: 98.61%  1: 98.67%  2: 94.38%  3: 95.73%
+  F(p)（選んだ画素の平均）学習前 4.07 → 学習後 3.714  全画素比 5.04 → 4.45  順位相関 0.621  上位52画素の重なり 22.4
+
+対応のある差（同じ試行どうし）
+  fisher_pair − random  最終の検証精度: 平均 +0.978 ポイント  標準誤差 0.107  95%信頼区間 [+0.755, +1.201]  上回った 19/20  下回った 1/20  符号検定 p=4.01e-05
+  fisher_pair − random  最終のテスト精度（記録のみ）: 平均 +0.978 ポイント  標準誤差 0.111  95%信頼区間 [+0.746, +1.210]  上回った 20/20  下回った 0/20  符号検定 p=1.91e-06
+  fisher_pair − random  検証精度が95%に届いたエポック: 平均 -6.700 エポック  標準誤差 0.487  95%信頼区間 [-7.720, -5.680]  上回った 0/20  下回った 20/20  符号検定 p=1.91e-06
+  fisher_pair − random  エポックごとの検証精度の平均（曲線の下の面積）: 平均 +1.796 ポイント  標準誤差 0.114  95%信頼区間 [+1.557, +2.036]  上回った 20/20  下回った 0/20  符号検定 p=1.91e-06
+[SAVE] C:\Users\murakami\murakami-research\c-SPSA\results\pixel_selection_comparison_Nslm128_Nccd128_20261216_164056_098728\excel\selection_summary.csv
+[SAVE] C:\Users\murakami\murakami-research\c-SPSA\results\pixel_selection_comparison_Nslm128_Nccd128_20261216_164056_098728\excel\selection_trials.csv
+[SAVE] C:\Users\murakami\murakami-research\c-SPSA\results\pixel_selection_comparison_Nslm128_Nccd128_20261216_164056_098728\excel\selection_difference.csv
+[SAVE] C:\Users\murakami\murakami-research\c-SPSA\results\pixel_selection_comparison_Nslm128_Nccd128_20261216_164056_098728\excel\selection_curves.csv
+[SAVE] C:\Users\murakami\murakami-research\c-SPSA\results\pixel_selection_comparison_Nslm128_Nccd128_20261216_164056_098728\excel\selection_class.csv
+[SAVE] C:\Users\murakami\murakami-research\c-SPSA\results\pixel_selection_comparison_Nslm128_Nccd128_20261216_164056_098728\excel\selection_scores.csv
+[SAVE] C:\Users\murakami\murakami-research\c-SPSA\results\pixel_selection_comparison_Nslm128_Nccd128_20261216_164056_098728\excel\README.txt
+[LOG] 終了時刻: 2026-12-16T17:03:53+09:00
+[LOG] 実行時間: 1377.9秒 / 終了コード: 0

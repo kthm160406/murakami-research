@@ -1,0 +1,269 @@
+{
+  "stage": "pixel_selection_comparison",
+  "options": {
+    "methods": [
+      "random",
+      "fisher_dist"
+    ],
+    "pixel_counts": [
+      12,
+      20,
+      28,
+      36,
+      44,
+      52,
+      60
+    ],
+    "trial_indices": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30
+    ],
+    "min_dist": 10,
+    "selection_images_per_class": 300,
+    "mismatch_seed_offset": 10000,
+    "track_validation": false,
+    "optimized": null
+  },
+  "trials": [
+    {
+      "index": 1,
+      "phase_seed": 20260829,
+      "training_seed": 9001,
+      "pixel_seed": 1001
+    },
+    {
+      "index": 2,
+      "phase_seed": 20260830,
+      "training_seed": 9002,
+      "pixel_seed": 1002
+    },
+    {
+      "index": 3,
+      "phase_seed": 20260831,
+      "training_seed": 9003,
+      "pixel_seed": 1003
+    },
+    {
+      "index": 4,
+      "phase_seed": 20260832,
+      "training_seed": 9004,
+      "pixel_seed": 1004
+    },
+    {
+      "index": 5,
+      "phase_seed": 20260833,
+      "training_seed": 9005,
+      "pixel_seed": 1005
+    },
+    {
+      "index": 6,
+      "phase_seed": 20260834,
+      "training_seed": 9006,
+      "pixel_seed": 1006
+    },
+    {
+      "index": 7,
+      "phase_seed": 20260835,
+      "training_seed": 9007,
+      "pixel_seed": 1007
+    },
+    {
+      "index": 8,
+      "phase_seed": 20260836,
+      "training_seed": 9008,
+      "pixel_seed": 1008
+    },
+    {
+      "index": 9,
+      "phase_seed": 20260837,
+      "training_seed": 9009,
+      "pixel_seed": 1009
+    },
+    {
+      "index": 10,
+      "phase_seed": 20260838,
+      "training_seed": 9010,
+      "pixel_seed": 1010
+    },
+    {
+      "index": 11,
+      "phase_seed": 20260839,
+      "training_seed": 9011,
+      "pixel_seed": 1011
+    },
+    {
+      "index": 12,
+      "phase_seed": 20260840,
+      "training_seed": 9012,
+      "pixel_seed": 1012
+    },
+    {
+      "index": 13,
+      "phase_seed": 20260841,
+      "training_seed": 9013,
+      "pixel_seed": 1013
+    },
+    {
+      "index": 14,
+      "phase_seed": 20260842,
+      "training_seed": 9014,
+      "pixel_seed": 1014
+    },
+    {
+      "index": 15,
+      "phase_seed": 20260843,
+      "training_seed": 9015,
+      "pixel_seed": 1015
+    },
+    {
+      "index": 16,
+      "phase_seed": 20260844,
+      "training_seed": 9016,
+      "pixel_seed": 1016
+    },
+    {
+      "index": 17,
+      "phase_seed": 20260845,
+      "training_seed": 9017,
+      "pixel_seed": 1017
+    },
+    {
+      "index": 18,
+      "phase_seed": 20260846,
+      "training_seed": 9018,
+      "pixel_seed": 1018
+    },
+    {
+      "index": 19,
+      "phase_seed": 20260847,
+      "training_seed": 9019,
+      "pixel_seed": 1019
+    },
+    {
+      "index": 20,
+      "phase_seed": 20260848,
+      "training_seed": 9020,
+      "pixel_seed": 1020
+    },
+    {
+      "index": 21,
+      "phase_seed": 20260849,
+      "training_seed": 9021,
+      "pixel_seed": 1021
+    },
+    {
+      "index": 22,
+      "phase_seed": 20260850,
+      "training_seed": 9022,
+      "pixel_seed": 1022
+    },
+    {
+      "index": 23,
+      "phase_seed": 20260851,
+      "training_seed": 9023,
+      "pixel_seed": 1023
+    },
+    {
+      "index": 24,
+      "phase_seed": 20260852,
+      "training_seed": 9024,
+      "pixel_seed": 1024
+    },
+    {
+      "index": 25,
+      "phase_seed": 20260853,
+      "training_seed": 9025,
+      "pixel_seed": 1025
+    },
+    {
+      "index": 26,
+      "phase_seed": 20260854,
+      "training_seed": 9026,
+      "pixel_seed": 1026
+    },
+    {
+      "index": 27,
+      "phase_seed": 20260855,
+      "training_seed": 9027,
+      "pixel_seed": 1027
+    },
+    {
+      "index": 28,
+      "phase_seed": 20260856,
+      "training_seed": 9028,
+      "pixel_seed": 1028
+    },
+    {
+      "index": 29,
+      "phase_seed": 20260857,
+      "training_seed": 9029,
+      "pixel_seed": 1029
+    },
+    {
+      "index": 30,
+      "phase_seed": 20260858,
+      "training_seed": 9030,
+      "pixel_seed": 1030
+    }
+  ],
+  "mode": "sim",
+  "tm": "6170a77e2f207bc6",
+  "device": "cuda",
+  "slm_size": 128,
+  "ccd_size": 128,
+  "num_classes": 4,
+  "num_clusters": 3,
+  "cluster_kmeans_seed": 42,
+  "epochs": 20,
+  "train_size_per_class": 300,
+  "validation_size_per_class": 980,
+  "test_size_per_class": 980,
+  "batch_size": 16,
+  "classifier_hidden_dims": [
+    32
+  ],
+  "classifier_dropout": 0.0,
+  "classifier_lr": 0.001,
+  "spsa": [
+    10,
+    0.602,
+    0.101,
+    0.5,
+    0.15,
+    0.9,
+    2.0
+  ],
+  "trial_seed_bases": [
+    20260829,
+    9000,
+    1000
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "method": "random",
+  "input_pixels": 12,
+  "trial_index": 7,
+  "columns_in_selection_order": [
+    1253,
+    2960,
+    3020,
+    4833,
+    4927,
+    6906,
+    7574,
+    8497,
+    9272,
+    10817,
+    13117,
+    15547
+  ],
+  "selection_phase_seed": null,
+  "training_phase_seed": 20260835,
+  "min_dist": null,
+  "speckle_px": null
+}

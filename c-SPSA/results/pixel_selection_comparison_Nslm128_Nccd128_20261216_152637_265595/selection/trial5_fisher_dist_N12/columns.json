@@ -1,0 +1,23 @@
+{
+  "method": "fisher_dist",
+  "input_pixels": 12,
+  "trial_index": 5,
+  "columns_in_selection_order": [
+    15669,
+    14507,
+    2266,
+    3607,
+    7603,
+    2986,
+    10968,
+    7565,
+    9407,
+    12092,
+    6105,
+    628
+  ],
+  "selection_phase_seed": 20260833,
+  "training_phase_seed": 20260833,
+  "min_dist": 10,
+  "speckle_px": 1.051858972434008
+}
