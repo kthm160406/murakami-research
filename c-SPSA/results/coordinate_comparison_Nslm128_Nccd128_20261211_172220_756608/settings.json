@@ -1,0 +1,273 @@
+{
+  "stage": "comparison",
+  "optimization_results": "C:\\Users\\murakami\\murakami-research\\c-SPSA\\results\\coordinate_search_Nslm128_Nccd128_20261102_155459_914244",
+  "input_pixels": 52,
+  "pixel_indices": [
+    143,
+    149,
+    151,
+    971,
+    1267,
+    1586,
+    1731,
+    2016,
+    2364,
+    2422,
+    2425,
+    3008,
+    4234,
+    4626,
+    4841,
+    5064,
+    5657,
+    5914,
+    6123,
+    7241,
+    7245,
+    7361,
+    7586,
+    7899,
+    8376,
+    9019,
+    9251,
+    10034,
+    10235,
+    10239,
+    10478,
+    10695,
+    11195,
+    11379,
+    11613,
+    11875,
+    12081,
+    12268,
+    12329,
+    12490,
+    12606,
+    12709,
+    12829,
+    13644,
+    14391,
+    14530,
+    14922,
+    15038,
+    15268,
+    15754,
+    15999,
+    16113
+  ],
+  "trials": [
+    {
+      "index": 301,
+      "phase_seed": 20261129,
+      "training_seed": 9301,
+      "pixel_seed": 1301
+    },
+    {
+      "index": 302,
+      "phase_seed": 20261130,
+      "training_seed": 9302,
+      "pixel_seed": 1302
+    },
+    {
+      "index": 303,
+      "phase_seed": 20261131,
+      "training_seed": 9303,
+      "pixel_seed": 1303
+    },
+    {
+      "index": 304,
+      "phase_seed": 20261132,
+      "training_seed": 9304,
+      "pixel_seed": 1304
+    },
+    {
+      "index": 305,
+      "phase_seed": 20261133,
+      "training_seed": 9305,
+      "pixel_seed": 1305
+    },
+    {
+      "index": 306,
+      "phase_seed": 20261134,
+      "training_seed": 9306,
+      "pixel_seed": 1306
+    },
+    {
+      "index": 307,
+      "phase_seed": 20261135,
+      "training_seed": 9307,
+      "pixel_seed": 1307
+    },
+    {
+      "index": 308,
+      "phase_seed": 20261136,
+      "training_seed": 9308,
+      "pixel_seed": 1308
+    },
+    {
+      "index": 309,
+      "phase_seed": 20261137,
+      "training_seed": 9309,
+      "pixel_seed": 1309
+    },
+    {
+      "index": 310,
+      "phase_seed": 20261138,
+      "training_seed": 9310,
+      "pixel_seed": 1310
+    },
+    {
+      "index": 311,
+      "phase_seed": 20261139,
+      "training_seed": 9311,
+      "pixel_seed": 1311
+    },
+    {
+      "index": 312,
+      "phase_seed": 20261140,
+      "training_seed": 9312,
+      "pixel_seed": 1312
+    },
+    {
+      "index": 313,
+      "phase_seed": 20261141,
+      "training_seed": 9313,
+      "pixel_seed": 1313
+    },
+    {
+      "index": 314,
+      "phase_seed": 20261142,
+      "training_seed": 9314,
+      "pixel_seed": 1314
+    },
+    {
+      "index": 315,
+      "phase_seed": 20261143,
+      "training_seed": 9315,
+      "pixel_seed": 1315
+    },
+    {
+      "index": 316,
+      "phase_seed": 20261144,
+      "training_seed": 9316,
+      "pixel_seed": 1316
+    },
+    {
+      "index": 317,
+      "phase_seed": 20261145,
+      "training_seed": 9317,
+      "pixel_seed": 1317
+    },
+    {
+      "index": 318,
+      "phase_seed": 20261146,
+      "training_seed": 9318,
+      "pixel_seed": 1318
+    },
+    {
+      "index": 319,
+      "phase_seed": 20261147,
+      "training_seed": 9319,
+      "pixel_seed": 1319
+    },
+    {
+      "index": 320,
+      "phase_seed": 20261148,
+      "training_seed": 9320,
+      "pixel_seed": 1320
+    },
+    {
+      "index": 321,
+      "phase_seed": 20261149,
+      "training_seed": 9321,
+      "pixel_seed": 1321
+    },
+    {
+      "index": 322,
+      "phase_seed": 20261150,
+      "training_seed": 9322,
+      "pixel_seed": 1322
+    },
+    {
+      "index": 323,
+      "phase_seed": 20261151,
+      "training_seed": 9323,
+      "pixel_seed": 1323
+    },
+    {
+      "index": 324,
+      "phase_seed": 20261152,
+      "training_seed": 9324,
+      "pixel_seed": 1324
+    },
+    {
+      "index": 325,
+      "phase_seed": 20261153,
+      "training_seed": 9325,
+      "pixel_seed": 1325
+    },
+    {
+      "index": 326,
+      "phase_seed": 20261154,
+      "training_seed": 9326,
+      "pixel_seed": 1326
+    },
+    {
+      "index": 327,
+      "phase_seed": 20261155,
+      "training_seed": 9327,
+      "pixel_seed": 1327
+    },
+    {
+      "index": 328,
+      "phase_seed": 20261156,
+      "training_seed": 9328,
+      "pixel_seed": 1328
+    },
+    {
+      "index": 329,
+      "phase_seed": 20261157,
+      "training_seed": 9329,
+      "pixel_seed": 1329
+    },
+    {
+      "index": 330,
+      "phase_seed": 20261158,
+      "training_seed": 9330,
+      "pixel_seed": 1330
+    }
+  ],
+  "mode": "sim",
+  "tm": "6170a77e2f207bc6",
+  "device": "cuda",
+  "slm_size": 128,
+  "ccd_size": 128,
+  "num_classes": 4,
+  "num_clusters": 3,
+  "cluster_kmeans_seed": 42,
+  "epochs": 20,
+  "train_size_per_class": 300,
+  "validation_size_per_class": null,
+  "test_size_per_class": 980,
+  "batch_size": 16,
+  "classifier_hidden_dims": [
+    32
+  ],
+  "classifier_dropout": 0.0,
+  "classifier_lr": 0.001,
+  "spsa": [
+    10,
+    0.602,
+    0.101,
+    0.5,
+    0.15,
+    0.9,
+    2.0
+  ],
+  "trial_seed_bases": [
+    20260829,
+    9000,
+    1000
+  ]
+}
