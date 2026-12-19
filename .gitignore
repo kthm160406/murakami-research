@@ -19,6 +19,7 @@ docs/_build/
 
 # データセット（実行時に自動ダウンロードされる）
 */data/MNIST/
+*/data/FashionMNIST/
 
 # 実測透過行列（1ファイル1GB。GitHubの100MB制限を超えるため管理外）
 #   → 別途バックアップが必要。README を参照

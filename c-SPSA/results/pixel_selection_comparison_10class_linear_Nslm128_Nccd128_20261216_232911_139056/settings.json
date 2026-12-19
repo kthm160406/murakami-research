@@ -1,0 +1,191 @@
+{
+  "stage": "pixel_selection_comparison",
+  "options": {
+    "methods": [
+      "random",
+      "lda_greedy"
+    ],
+    "pixel_counts": [
+      30
+    ],
+    "trial_indices": [
+      81,
+      82,
+      83,
+      84,
+      85,
+      86,
+      87,
+      88,
+      89,
+      90,
+      91,
+      92,
+      93,
+      94,
+      95,
+      96,
+      97,
+      98,
+      99,
+      100
+    ],
+    "min_dist": 10,
+    "selection_images_per_class": 300,
+    "mismatch_seed_offset": 10000,
+    "track_validation": true,
+    "optimized": null
+  },
+  "trials": [
+    {
+      "index": 81,
+      "phase_seed": 20260909,
+      "training_seed": 9081,
+      "pixel_seed": 1081
+    },
+    {
+      "index": 82,
+      "phase_seed": 20260910,
+      "training_seed": 9082,
+      "pixel_seed": 1082
+    },
+    {
+      "index": 83,
+      "phase_seed": 20260911,
+      "training_seed": 9083,
+      "pixel_seed": 1083
+    },
+    {
+      "index": 84,
+      "phase_seed": 20260912,
+      "training_seed": 9084,
+      "pixel_seed": 1084
+    },
+    {
+      "index": 85,
+      "phase_seed": 20260913,
+      "training_seed": 9085,
+      "pixel_seed": 1085
+    },
+    {
+      "index": 86,
+      "phase_seed": 20260914,
+      "training_seed": 9086,
+      "pixel_seed": 1086
+    },
+    {
+      "index": 87,
+      "phase_seed": 20260915,
+      "training_seed": 9087,
+      "pixel_seed": 1087
+    },
+    {
+      "index": 88,
+      "phase_seed": 20260916,
+      "training_seed": 9088,
+      "pixel_seed": 1088
+    },
+    {
+      "index": 89,
+      "phase_seed": 20260917,
+      "training_seed": 9089,
+      "pixel_seed": 1089
+    },
+    {
+      "index": 90,
+      "phase_seed": 20260918,
+      "training_seed": 9090,
+      "pixel_seed": 1090
+    },
+    {
+      "index": 91,
+      "phase_seed": 20260919,
+      "training_seed": 9091,
+      "pixel_seed": 1091
+    },
+    {
+      "index": 92,
+      "phase_seed": 20260920,
+      "training_seed": 9092,
+      "pixel_seed": 1092
+    },
+    {
+      "index": 93,
+      "phase_seed": 20260921,
+      "training_seed": 9093,
+      "pixel_seed": 1093
+    },
+    {
+      "index": 94,
+      "phase_seed": 20260922,
+      "training_seed": 9094,
+      "pixel_seed": 1094
+    },
+    {
+      "index": 95,
+      "phase_seed": 20260923,
+      "training_seed": 9095,
+      "pixel_seed": 1095
+    },
+    {
+      "index": 96,
+      "phase_seed": 20260924,
+      "training_seed": 9096,
+      "pixel_seed": 1096
+    },
+    {
+      "index": 97,
+      "phase_seed": 20260925,
+      "training_seed": 9097,
+      "pixel_seed": 1097
+    },
+    {
+      "index": 98,
+      "phase_seed": 20260926,
+      "training_seed": 9098,
+      "pixel_seed": 1098
+    },
+    {
+      "index": 99,
+      "phase_seed": 20260927,
+      "training_seed": 9099,
+      "pixel_seed": 1099
+    },
+    {
+      "index": 100,
+      "phase_seed": 20260928,
+      "training_seed": 9100,
+      "pixel_seed": 1100
+    }
+  ],
+  "mode": "sim",
+  "tm": "6170a77e2f207bc6",
+  "device": "cuda",
+  "slm_size": 128,
+  "ccd_size": 128,
+  "num_classes": 10,
+  "num_clusters": 3,
+  "cluster_kmeans_seed": 42,
+  "epochs": 20,
+  "train_size_per_class": 300,
+  "validation_size_per_class": 980,
+  "test_size_per_class": 850,
+  "batch_size": 16,
+  "classifier_hidden_dims": [],
+  "classifier_dropout": 0.0,
+  "classifier_lr": 0.001,
+  "spsa": [
+    10,
+    0.602,
+    0.101,
+    0.5,
+    0.15,
+    0.9,
+    2.0
+  ],
+  "trial_seed_bases": [
+    20260829,
+    9000,
+    1000
+  ]
+}
