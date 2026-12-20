@@ -512,6 +512,20 @@ MNIST 以外のデータでも効くかを、Fashion-MNIST で確かめた。条
 - **BO の最適化座標は random と変わらなかった**（検証 −0.01、テスト +0.11、どちらも信頼区間が0をまたぐ）。
 - 12/11 にこの30試行で行った比較とは、数値が一致しない（例：試行301 のテストは、12/11 が最適化 95.54%・ランダム 95.38%、今回が 96.17%・96.20%）。12/11 の比較スクリプト（`compare_pixel_coordinates.py`）は訓練データ全体から学習画像を取り、今回のスクリプトは検証用の980枚/クラスを除いた残りから取るため、学習で見る画像の並びが変わる。今回の取り方は、段階2の探索とこれまでの lda_greedy の検証で使ってきたものと同じ。
 
+### 5.18 探索に使った初期TP 3通り（試行1〜3）での比較（既存データの集計、新たな学習なし）
+
+BO の探索は、試行1〜3の初期TP（位相シード 20260829〜20260831、学習シード 9001〜9003）で評価値を計算していた。探索の最初の段階（絞り込み）では、全画素からランダムに選んだ52画素のマスク6302個をこの3つの初期TPで学習している。これを「初期TP 3通りでのランダム座標」として、採用マスクの探索中の評価値と比べた。
+
+| 座標 | 3試行の検証精度の平均 | 試行1 | 試行2 | 試行3 |
+|---|---|---|---|---|
+| ランダム（6302マスク） | 95.99%（標準偏差 0.23） | 95.91 | 96.08 | 95.99 |
+| ランダムの最高値 | 96.83% | – | – | – |
+| BO の採用マスク | **97.30%** | 97.35 | 97.32 | 97.24 |
+
+- 探索に使った初期TPでは、採用マスクはランダムより +1.31 ポイント高く、6302個のどのランダムマスクよりも上だった。
+- 探索に使っていない初期TPでは差がない（試行31〜40 で 95.84%、試行301〜330 でランダムとの差 −0.01、5.17）。採用マスクは、探索に使った3つの初期TPに過剰適合している。
+- 探索中の評価では、学習シードと検証画像も固定していた。そのため +1.31 には、「初期TPに合わせて座標を選んだ効果」と「学習のばらつき（1回あたり約0.4ポイント）にたまたま当たった効果」が混ざっていて、この集計だけでは分けられない。分けるには、初期TPを同じにしたまま学習シードを変えて学習し直す必要がある（8章）。
+
 ---
 
 ## 6. なぜ初期TPに合わせた選択が効くのか
@@ -550,6 +564,8 @@ TP は学習で変わり続けるのに、なぜ初期TPで選んだ画素が効
 | 10クラスで画素数を増やす・エポックを増やすと差がどうなるか | 未着手 |
 | Fashion-MNIST での比較（MLP、30画素） | 完了（5.16）。10クラス +1.2、4クラス +1.4 |
 | BO の最適化座標との直接比較（試行301〜330） | 完了（5.17）。lda_greedy − optimized +0.96 |
+| 探索に使った初期TP 3通りでの比較（既存データ） | 完了（5.18）。採用マスク − ランダム +1.31 |
+| 試行1〜3で学習シードだけを変えて、random・optimized・lda_greedy を比べる（約45分） | 未着手 |
 | 関連研究の調査（新規性の確認） | 未着手 |
 | 実機：初期TPで1,200枚を2回撮り、lda_greedy の選択が再現するか | 未着手（計画書10章） |
 | 実機：random と lda_greedy を同じ時間帯に交互に学習して比べる | 未着手 |
@@ -593,7 +609,7 @@ uv run python c-SPSA\scripts\compare_pixel_selection.py --pixels 29,30,31,32,33,
 
 ### 9.3 結果フォルダ（`c-SPSA/results/`）
 
-`c-SPSA/results/` は `.gitignore` で管理外だが、本検証のフォルダは `git add -f` でコミットしてある（計約135MB）。
+`c-SPSA/results/` は `.gitignore` で管理外だが、本検証のフォルダは `git add -f` でコミットしてある。
 
 | 内容 | フォルダ |
 |---|---|
@@ -607,6 +623,7 @@ uv run python c-SPSA\scripts\compare_pixel_selection.py --pixels 29,30,31,32,33,
 | 80エポック（試行81〜90） | `pixel_selection_comparison_80epochs_Nslm128_Nccd128_20261216_183331_585030` |
 | 画素数の境目（29〜35画素） | `pixel_selection_comparison_Nslm128_Nccd128_20261216_195712_426607` |
 | BO の最適化座標との比較（試行301〜330） | `pixel_selection_comparison_Nslm128_Nccd128_20261220_170147_407453` |
+| BO の座標探索（段階2、試行1〜3で評価、5.18 の元データ） | `coordinate_search_Nslm128_Nccd128_20261102_155459_914244` |
 | E2（途中で中止、数回分のみ） | `pixel_selection_comparison_Nslm128_Nccd128_20261216_152637_265595` |
 
 各フォルダには `settings.json`（条件）、`runs.jsonl`（1回の学習ごとの記録）、`summary.txt`、`summary.csv`、`excel/`（グラフ用CSV）、`selection/`（選んだ画素と学習前後の点数）がある。
@@ -630,6 +647,7 @@ uv run python c-SPSA\scripts\compare_pixel_selection.py --pixels 29,30,31,32,33,
 | `lda_spacing.py` | 選んだ画素どうしの距離 | `lda_spacing.log` | 7章 |
 | `linear_10class.py` | 10クラス・4クラスの線形分類（30画素） | `linear_10class.json`、`logs/linear_10class.log` | 5.14 |
 | `readout_classes.py`、`run_readout_classes.sh` | 読み出し（線形 / MLP）× クラス数（10 / 4）の c-SPSA 学習 | 結果フォルダ `pixel_selection_comparison_{10,4}class_{linear,mlp}_*`、`logs/readout_*.log` | 5.15 |
+| `bo_insample.py` | 探索に使った初期TP 3通りでの採用マスクとランダムの比較（既存データの集計） | `bo_insample.json` | 5.18 |
 | `readout_classes.py`（引数 `fashion`）、`run_fashion.sh` | Fashion-MNIST・MLP の c-SPSA 学習 | 結果フォルダ `pixel_selection_comparison_fashion_{10,4}class_mlp_*`、`logs/readout_fashion_*.log` | 5.16 |
 
 `logs/` には、比較スクリプトを実行したときの画面出力（`confirm_61_80.log`、`confirm_81_100.log`、`new_methods.log`、`trial13.log`、`e2_lda.log`、`e2_lda_fine.log`、`e0.log`）も入れた。中身は各結果フォルダの `execution_log.txt` とほぼ同じである。

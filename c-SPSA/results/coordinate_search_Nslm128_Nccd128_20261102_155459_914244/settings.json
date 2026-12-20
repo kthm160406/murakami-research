@@ -1,0 +1,141 @@
+{
+  "stage": "coordinates",
+  "input_pixels": 52,
+  "eval_trials": [
+    {
+      "index": 1,
+      "phase_seed": 20260829,
+      "training_seed": 9001,
+      "pixel_seed": 1001
+    },
+    {
+      "index": 2,
+      "phase_seed": 20260830,
+      "training_seed": 9002,
+      "pixel_seed": 1002
+    },
+    {
+      "index": 3,
+      "phase_seed": 20260831,
+      "training_seed": 9003,
+      "pixel_seed": 1003
+    }
+  ],
+  "final_trials": [
+    {
+      "index": 31,
+      "phase_seed": 20260859,
+      "training_seed": 9031,
+      "pixel_seed": 1031
+    },
+    {
+      "index": 32,
+      "phase_seed": 20260860,
+      "training_seed": 9032,
+      "pixel_seed": 1032
+    },
+    {
+      "index": 33,
+      "phase_seed": 20260861,
+      "training_seed": 9033,
+      "pixel_seed": 1033
+    },
+    {
+      "index": 34,
+      "phase_seed": 20260862,
+      "training_seed": 9034,
+      "pixel_seed": 1034
+    },
+    {
+      "index": 35,
+      "phase_seed": 20260863,
+      "training_seed": 9035,
+      "pixel_seed": 1035
+    },
+    {
+      "index": 36,
+      "phase_seed": 20260864,
+      "training_seed": 9036,
+      "pixel_seed": 1036
+    },
+    {
+      "index": 37,
+      "phase_seed": 20260865,
+      "training_seed": 9037,
+      "pixel_seed": 1037
+    },
+    {
+      "index": 38,
+      "phase_seed": 20260866,
+      "training_seed": 9038,
+      "pixel_seed": 1038
+    },
+    {
+      "index": 39,
+      "phase_seed": 20260867,
+      "training_seed": 9039,
+      "pixel_seed": 1039
+    },
+    {
+      "index": 40,
+      "phase_seed": 20260868,
+      "training_seed": 9040,
+      "pixel_seed": 1040
+    }
+  ],
+  "screen_appearances": 20,
+  "candidate_pool": 1024,
+  "screen_seed": 20260829,
+  "elite_fraction": 0.2,
+  "prior_mix": 0.6,
+  "bo_evaluations": 2000,
+  "bo_initial_ratio": [
+    24,
+    64
+  ],
+  "bo_run_seeds": [
+    20260830,
+    20260831,
+    20260832,
+    20260833,
+    20260834
+  ],
+  "ucb_beta": 1.5,
+  "proposal_pool": 1024,
+  "rebo_top_per_run": 10,
+  "rebo_evaluations": 1000,
+  "rebo_seed": 20260929,
+  "final_top_masks": 10,
+  "mode": "sim",
+  "tm": "6170a77e2f207bc6",
+  "device": "cuda",
+  "slm_size": 128,
+  "ccd_size": 128,
+  "num_classes": 4,
+  "num_clusters": 3,
+  "cluster_kmeans_seed": 42,
+  "epochs": 20,
+  "train_size_per_class": 300,
+  "validation_size_per_class": 980,
+  "test_size_per_class": 980,
+  "batch_size": 16,
+  "classifier_hidden_dims": [
+    32
+  ],
+  "classifier_dropout": 0.0,
+  "classifier_lr": 0.001,
+  "spsa": [
+    10,
+    0.602,
+    0.101,
+    0.5,
+    0.15,
+    0.9,
+    2.0
+  ],
+  "trial_seed_bases": [
+    20260829,
+    9000,
+    1000
+  ]
+}
