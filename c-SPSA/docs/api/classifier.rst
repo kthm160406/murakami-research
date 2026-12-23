@@ -1,7 +1,7 @@
-﻿分類器 (`modules_basic.classifier`)
+﻿分類器 (`lib.classifier`)
 ================================================================================
 
-.. automodule:: modules_basic.classifier
+.. automodule:: lib.classifier
    :members:
    :private-members:
    :undoc-members:

@@ -29,22 +29,26 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 ├── pyproject.toml          # 依存関係
 ├── uv.lock                 # バージョン固定
 ├── c-SPSA/
-│   ├── modules_basic/      # 基本版の実装とconfig.py
-│   ├── scripts/            # 現行処理の実行スクリプト
-│   ├── tests/              # MATLAB・GPU不要の内部テスト
+│   ├── scripts/
+│   │   ├── src/            # 実行するmainスクリプト（basic_cspsa.py、compare_pixel_selection.py など）
+│   │   │   └── initial_tp_analysis/  # 初期TPによる画素選択の補助解析
+│   │   └── lib/            # 機能ごとのモジュールとconfig.py（パッケージ名 lib）
+│   ├── tests/
+│   │   ├── src/            # mainスクリプトを読み込むテスト（sim_fixture.py もここ）
+│   │   └── lib/            # モジュールだけを読み込むテスト
 │   ├── legacy/             # 橋口版の参照実装（現行処理から独立）
-│   ├── docs/               # Sphinxドキュメント
-│   ├── notebooks/          # 分析・検証用Notebook
-│   ├── data/MNIST/         # 自動取得、Git管理外
-│   ├── data/TM/            # 実測TM、Git管理外
-│   └── results/            # 実行結果、Git管理外
+│   │   ├── src/            # hashiguchi_code.py
+│   │   └── lib/            # 橋口版のモジュール
+│   ├── docs/               # Sphinxドキュメントと研究の経緯（history.md）
+│   ├── data/               # MNIST・FashionMNIST（自動取得）、TM（実測）。Git管理外
+│   └── results/            # 実行結果。Git管理外（バックアップは docs/history.md を参照）
 ├── BP/
 └── ch5_architecture_search/ # 参照実装、Git管理外
 ```
 
 ## config.py
 
-主な実験条件は`c-SPSA/modules_basic/config.py`で設定します。
+主な実験条件は`c-SPSA/scripts/lib/config.py`で設定します。
 
 | 設定 | 意味 |
 |---|---|
@@ -90,25 +94,25 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 3. 段階1：範囲内の全ピクセル数を学習します。複数のPCで範囲を分けられます。
 
    ```powershell
-   uv run python c-SPSA\scripts\search_pixel_count.py --min 4 --max 120
+   uv run python c-SPSA\scripts\src\search_pixel_count.py --min 4 --max 120
    ```
 
 4. 段階1：結果をまとめ、要求精度を当てはめて最適なピクセル数を決めます。
 
    ```powershell
-   uv run python c-SPSA\scripts\select_pixel_count.py c-SPSA\results\<段階1の結果> --required-accuracy <要求精度[%]>
+   uv run python c-SPSA\scripts\src\select_pixel_count.py c-SPSA\results\<段階1の結果> --required-accuracy <要求精度[%]>
    ```
 
 5. 段階2：決めたピクセル数で座標を最適化します（GPU推奨）。
 
    ```powershell
-   uv run python c-SPSA\scripts\search_pixel_coordinates.py --input-pixels <ピクセル数>
+   uv run python c-SPSA\scripts\src\search_pixel_coordinates.py --input-pixels <ピクセル数>
    ```
 
 6. 段階3：最適化座標とランダム座標を比較します。
 
    ```powershell
-   uv run python c-SPSA\scripts\compare_pixel_coordinates.py c-SPSA\results\<段階2の結果>
+   uv run python c-SPSA\scripts\src\compare_pixel_coordinates.py c-SPSA\results\<段階2の結果>
    ```
 
 ### real：実機で新規学習・比較
@@ -136,7 +140,7 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 4. simで得た推奨座標を使う場合は、次のコマンドで実機上のTPとMLPを新規学習します。
 
    ```powershell
-   uv run python c-SPSA\scripts\basic_cspsa.py --mode real --pixel-optimization-results c-SPSA\results\<最適化結果>
+   uv run python c-SPSA\scripts\src\basic_cspsa.py --mode real --pixel-optimization-results c-SPSA\results\<最適化結果>
    ```
 
    simのTPを固定して転用する処理ではありません。実機測定に基づいてTPをc-SPSA、
@@ -147,7 +151,7 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
    `--random-pixel-coordinates`を追加します。
 
    ```powershell
-   uv run python c-SPSA\scripts\basic_cspsa.py --mode real --pixel-optimization-results c-SPSA\results\<最適化結果> --random-pixel-coordinates
+   uv run python c-SPSA\scripts\src\basic_cspsa.py --mode real --pixel-optimization-results c-SPSA\results\<最適化結果> --random-pixel-coordinates
    ```
 
    最適化座標の実行とクラスタ分割IDが一致していることを確認してから精度を比較します。
@@ -156,12 +160,12 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
    次を実行します。
 
    ```powershell
-   uv run python c-SPSA\scripts\basic_cspsa.py --mode real
+   uv run python c-SPSA\scripts\src\basic_cspsa.py --mode real
    ```
 
 ## コマンド早見表
 
-`<最適化結果>`は`c-SPSA/results/coordinate_search_...`（段階2）または
+`<最適化結果>`は`c-SPSA/results/02_coordinate_search/coordinate_search_...`（段階2）または
 `pixel_optimization_...`（旧方式）のディレクトリです。
 
 | 光学系 | TP | CCD座標 | コマンド |
@@ -180,7 +184,7 @@ MATLAB本体がないPCでは`--extra matlab`を付けないでください。
 実際には各スクリプト名の前へ次を付けます。
 
 ```powershell
-uv run python c-SPSA\scripts\<スクリプト名と引数>
+uv run python c-SPSA\scripts\src\<スクリプト名と引数>
 ```
 
 ## ピクセル数・座標の最適化（段階1〜3）
@@ -219,7 +223,7 @@ TPとMLPを初期状態から学習し直して評価します（TPは固定し�
 ### 試行
 
 同じ候補を何回か学習し直してばらつきを測ります。試行`i`では、初期TP・学習の乱数・
-座標シードをすべて`i`から決めます（`modules_basic/trials.py`）。
+座標シードをすべて`i`から決めます（`scripts/lib/trials.py`）。
 
 | シード | 式 | 試行1の値 | 決めるもの |
 |---|---|---|---|
@@ -251,7 +255,7 @@ TPとMLPを初期状態から学習し直して評価します（TPは固定し�
 要求精度はここでは使いません。
 
 ```powershell
-uv run python c-SPSA\scripts\search_pixel_count.py --min 4 --max 120 --step 8
+uv run python c-SPSA\scripts\src\search_pixel_count.py --min 4 --max 120 --step 8
 ```
 
 試行`i`の座標は、試行`i`の座標シードで全画素を並べ替えた先頭からピクセル数分です。
@@ -263,9 +267,9 @@ uv run python c-SPSA\scripts\search_pixel_count.py --min 4 --max 120 --step 8
 
 ```powershell
 # PC1
-uv run python c-SPSA\scripts\search_pixel_count.py --min 4 --max 60
+uv run python c-SPSA\scripts\src\search_pixel_count.py --min 4 --max 60
 # PC2
-uv run python c-SPSA\scripts\search_pixel_count.py --min 68 --max 120
+uv run python c-SPSA\scripts\src\search_pixel_count.py --min 68 --max 120
 ```
 
 - 1回の学習はCPU（16スレッド）で約17分です。1点30回で約8.4時間、既定の16点で
@@ -279,7 +283,7 @@ uv run python c-SPSA\scripts\search_pixel_count.py --min 68 --max 120
 全範囲が終わったら、結果をまとめて要求精度を当てはめます。
 
 ```powershell
-uv run python c-SPSA\scripts\select_pixel_count.py c-SPSA\results\<PC1の結果> c-SPSA\results\<PC2の結果> --required-accuracy 93.0
+uv run python c-SPSA\scripts\src\select_pixel_count.py c-SPSA\results\<PC1の結果> c-SPSA\results\<PC2の結果> --required-accuracy 93.0
 ```
 
 - **全試行の検証精度が要求精度以上**のピクセル数を合格とし、それより大きい
@@ -305,7 +309,7 @@ uv run python c-SPSA\scripts\select_pixel_count.py c-SPSA\results\<PC1の結果>
 段階1で決めたピクセル数を固定し、CCDの全画素から座標を探します。
 
 ```powershell
-uv run python c-SPSA\scripts\search_pixel_coordinates.py --input-pixels 72
+uv run python c-SPSA\scripts\src\search_pixel_coordinates.py --input-pixels 72
 ```
 
 1つのマスクの評価値は、`COORD_EVAL_TRIALS`（試行1〜3）の検証精度の平均です。
@@ -398,7 +402,7 @@ coordinate_comparison_.../       # 段階3
 全試行を1つの表にまとめます。
 
 ```powershell
-uv run python c-SPSA\scripts\compare_pixel_coordinates.py c-SPSA\results\<最適化結果>
+uv run python c-SPSA\scripts\src\compare_pixel_coordinates.py c-SPSA\results\<最適化結果>
 ```
 
 `--repeats N`で、`COMPARISON_TRIALS`の先頭N試行だけを使います。止まった場合は
@@ -472,7 +476,7 @@ sim と real は別々に実行し、`excel/comparison_summary.csv`の行を1つ
 simでconfigの座標設定を使う場合：
 
 ```powershell
-uv run python c-SPSA\scripts\basic_cspsa.py --mode sim
+uv run python c-SPSA\scripts\src\basic_cspsa.py --mode sim
 ```
 
 - `MLP_PIXEL_INDICES = None`：`MLP_INPUT_PIXELS`個をランダム選択
@@ -511,13 +515,13 @@ uv run python c-SPSA\scripts\basic_cspsa.py --mode sim
 最適化座標：
 
 ```powershell
-uv run python c-SPSA\scripts\basic_cspsa.py --mode sim --pixel-optimization-results c-SPSA\results\<pixel_optimization実行名>
+uv run python c-SPSA\scripts\src\basic_cspsa.py --mode sim --pixel-optimization-results c-SPSA\results\<pixel_optimization実行名>
 ```
 
 ランダム座標：
 
 ```powershell
-uv run python c-SPSA\scripts\basic_cspsa.py --mode sim --pixel-optimization-results c-SPSA\results\<pixel_optimization実行名> --random-pixel-coordinates
+uv run python c-SPSA\scripts\src\basic_cspsa.py --mode sim --pixel-optimization-results c-SPSA\results\<pixel_optimization実行名> --random-pixel-coordinates
 ```
 
 `INITIAL_PHASE_SEED`、`CLUSTER_KMEANS_SEED`、`NUM_CLUSTERS`を両実行で変えないで
@@ -544,7 +548,7 @@ Pythonが`intensity.npy`を見つけられずタイムアウトします。SLM�
 
 最初は`TRAIN_SIZE_PER_CLASS`、`TEST_SIZE_PER_CLASS`、`EPOCHS`を小さくして撮影経路を
 確認してから本実験を行ってください。実機の詳細手順はコード内のconfig.pyと
-`modules_basic/optics.py`のdocstringにも記載しています。
+`scripts/lib/optics.py`のdocstringにも記載しています。
 
 ## ログと再現性
 
@@ -565,13 +569,13 @@ Pythonが`intensity.npy`を見つけられずタイムアウトします。SLM�
 最新の保存位相を確認：
 
 ```powershell
-uv run python c-SPSA\scripts\inspect_phase.py
+uv run python c-SPSA\scripts\src\inspect_phase.py
 ```
 
 指定ファイルを確認：
 
 ```powershell
-uv run python c-SPSA\scripts\inspect_phase.py c-SPSA\results\<実行名>\W_phase_final.pth
+uv run python c-SPSA\scripts\src\inspect_phase.py c-SPSA\results\<実行名>\W_phase_final.pth
 ```
 
 ドキュメント生成：
@@ -582,6 +586,15 @@ uv run sphinx-build -b html c-SPSA\docs c-SPSA\docs\_build\html
 
 生成先は`c-SPSA/docs/_build/html/index.html`です。
 
+## テスト
+
+```powershell
+uv run python c-SPSA\tests\run_tests.py
+```
+
+`tests/lib`（モジュールだけを読み込むテスト）と`tests/src`（mainスクリプトを読み込むテスト）をまとめて実行します。
+MATLAB・GPU・実測TMは不要です。
+
 ## Git管理外のデータ
 
 | 対象 | 理由 | 復元・対応 |
@@ -589,7 +602,7 @@ uv run sphinx-build -b html c-SPSA\docs c-SPSA\docs\_build\html
 | `.venv/` | 環境依存・大容量 | `uv sync` |
 | `*/data/MNIST/` | 再取得可能 | 実行時に自動取得 |
 | `c-SPSA/data/TM/` | 約2GB、GitHub上限超過 | 外部ストレージへ要バックアップ |
-| `*/results/*/` | 実行生成物 | 必要な結果は別途保存 |
+| `*/results/*/` | 実行生成物 | 必要な結果は別途保存（2026-12-23 までの結果は `C:\Users\murakami\murakami-research-backup\20261223\results\`、`c-SPSA/docs/history.md` を参照） |
 | `*.pth` | 学習済みモデル | 必要なモデルは別途保存 |
 | `docs/_build/` | 再生成可能 | Sphinxで再生成 |
 

@@ -6,8 +6,8 @@
 import sys
 from pathlib import Path
 
-# modules_basic を import できるようにする（autodoc が実際に import するため）
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# scripts/lib を import できるようにする（autodoc が実際に import するため）
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 # ============================================================
 # プロジェクト情報

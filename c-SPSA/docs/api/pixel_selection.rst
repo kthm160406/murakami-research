@@ -1,7 +1,7 @@
-﻿ピクセル選択 (`modules_basic.pixel_selection`)
+﻿ピクセル選択 (`lib.pixel_selection`)
 ================================================================================
 
-.. automodule:: modules_basic.pixel_selection
+.. automodule:: lib.pixel_selection
    :members:
    :private-members:
    :undoc-members:

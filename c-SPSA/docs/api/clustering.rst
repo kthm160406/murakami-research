@@ -1,7 +1,7 @@
-﻿クラスタリング (`modules_basic.clustering`)
+﻿クラスタリング (`lib.clustering`)
 ================================================================================
 
-.. automodule:: modules_basic.clustering
+.. automodule:: lib.clustering
    :members:
    :private-members:
    :undoc-members:

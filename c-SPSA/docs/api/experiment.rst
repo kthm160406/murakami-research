@@ -1,7 +1,7 @@
-学習の実行 (`modules_basic.experiment`)
+学習の実行 (`lib.experiment`)
 ===========================================
 
-.. automodule:: modules_basic.experiment
+.. automodule:: lib.experiment
    :members:
    :undoc-members:
    :show-inheritance:

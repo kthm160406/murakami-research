@@ -1,7 +1,7 @@
-﻿設定 (`modules_basic.config`)
+﻿設定 (`lib.config`)
 ================================================================================
 
-.. automodule:: modules_basic.config
+.. automodule:: lib.config
    :members:
    :private-members:
    :undoc-members:

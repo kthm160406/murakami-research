@@ -12,7 +12,7 @@ from unittest import mock
 
 import torch
 
-from modules_basic import config
+from lib import config
 
 SLM_SIZE = 8
 NUM_CLASSES = 2
@@ -78,5 +78,5 @@ def small_sim(root: Path, *script_modules, **overrides):
             stack.enter_context(mock.patch.object(config, name, value))
         for module in script_modules:
             stack.enter_context(mock.patch.object(module, "load_mnist", fake_load_mnist))
-        stack.enter_context(mock.patch("modules_basic.trainer.visualize.save_pixel_selection"))
+        stack.enter_context(mock.patch("lib.trainer.visualize.save_pixel_selection"))
         yield

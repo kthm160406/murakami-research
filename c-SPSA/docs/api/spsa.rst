@@ -1,7 +1,7 @@
-﻿SPSA アルゴリズム (`modules_basic.spsa`)
+﻿SPSA アルゴリズム (`lib.spsa`)
 ================================================================================
 
-.. automodule:: modules_basic.spsa
+.. automodule:: lib.spsa
    :members:
    :private-members:
    :undoc-members:

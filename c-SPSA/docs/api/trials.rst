@@ -1,7 +1,7 @@
-試行の定義 (`modules_basic.trials`)
+試行の定義 (`lib.trials`)
 ================================================================================
 
-.. automodule:: modules_basic.trials
+.. automodule:: lib.trials
    :members:
    :undoc-members:
    :show-inheritance:

@@ -1,7 +1,7 @@
-﻿データセット (`modules_basic.datasets`)
+﻿データセット (`lib.datasets`)
 ================================================================================
 
-.. automodule:: modules_basic.datasets
+.. automodule:: lib.datasets
    :members:
    :private-members:
    :undoc-members:

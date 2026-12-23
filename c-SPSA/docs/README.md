@@ -19,7 +19,8 @@ VS Code では、エクスプローラで `index.html` を右クリックして
 |---|---|
 | `conf.py` | Sphinx の設定（テーマ・拡張機能・napoleon 設定） |
 | `index.rst` | トップページ |
-| `overview.rst` | 概要（`modules_basic` パッケージの docstring を取り込む） |
+| `overview.rst` | 概要（`scripts/lib` パッケージの docstring を取り込む） |
+| `history.md` | 研究の経緯（BO による座標探索 → 初期TPへの依存 → 初期TPに基づく選択）と結果の置き場所。Sphinx には含めない |
 | `api/*.rst` | モジュールごとの API ページ（中身は自動生成） |
 | `_build/` | 生成物（コミット不要） |
 

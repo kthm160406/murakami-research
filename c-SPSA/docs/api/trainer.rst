@@ -1,7 +1,7 @@
-﻿学習ループ (`modules_basic.trainer`)
+﻿学習ループ (`lib.trainer`)
 ================================================================================
 
-.. automodule:: modules_basic.trainer
+.. automodule:: lib.trainer
    :members:
    :private-members:
    :undoc-members:

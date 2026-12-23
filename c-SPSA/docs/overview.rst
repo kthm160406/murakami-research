@@ -2,9 +2,9 @@
 ====
 
 パッケージ全体の設計思想・アルゴリズム・処理の流れは、
-:mod:`modules_basic` パッケージの docstring にまとめてある。
+:mod:`lib` パッケージの docstring にまとめてある。
 
-.. automodule:: modules_basic
+.. automodule:: lib
    :no-members:
 
 実行スクリプト
@@ -12,13 +12,13 @@
 
 ``scripts/`` 以下に現行処理の実行スクリプトがある。
 
-``scripts/basic_cspsa.py``
+``scripts/src/basic_cspsa.py``
     学習から評価・結果保存までを通して実行するエントリポイント。
 
-``scripts/optimize_pixels.py``
+``scripts/src/optimize_pixels.py``
     保存済みTPを使い、MLP入力ピクセル数と座標を最適化する。
 
-``scripts/inspect_phase.py``
+``scripts/src/inspect_phase.py``
     保存済みの位相パターン (``.pth``) を読み込んで内容を表示・可視化する。
     引数を省略すると ``results/`` 内で最も新しい実行結果を自動で探す。
 
@@ -29,7 +29,7 @@
 実行モードの切り替え
 --------------------
 
-:data:`modules_basic.config.MODE` を書き換える。
+:data:`lib.config.MODE` を書き換える。
 
 ============ ================================ ==========================
 値           光学系の実体                     MATLAB
@@ -40,4 +40,4 @@
 
 ``"real"`` では MATLAB 本体に加えて ``matlabengine`` パッケージ、
 および ``matlab_init.m`` などの ``.m`` ファイルが必要になる。
-詳細は :mod:`modules_basic.optics` を参照。
+詳細は :mod:`lib.optics` を参照。

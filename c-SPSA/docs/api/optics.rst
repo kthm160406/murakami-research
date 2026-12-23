@@ -1,7 +1,7 @@
-﻿光学系 (`modules_basic.optics`)
+﻿光学系 (`lib.optics`)
 ================================================================================
 
-.. automodule:: modules_basic.optics
+.. automodule:: lib.optics
    :members:
    :private-members:
    :undoc-members:

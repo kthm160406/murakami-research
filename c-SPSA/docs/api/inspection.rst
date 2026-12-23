@@ -1,7 +1,7 @@
-﻿位相パターンの検査 (`modules_basic.inspection`)
+﻿位相パターンの検査 (`lib.inspection`)
 ================================================================================
 
-.. automodule:: modules_basic.inspection
+.. automodule:: lib.inspection
    :members:
    :private-members:
    :undoc-members:

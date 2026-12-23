@@ -1,7 +1,7 @@
-段階2: 座標の最適化 (`modules_basic.coordinate_search_pipeline`)
+段階2: 座標の最適化 (`lib.coordinate_search_pipeline`)
 ================================================================================
 
-.. automodule:: modules_basic.coordinate_search_pipeline
+.. automodule:: lib.coordinate_search_pipeline
    :members:
    :undoc-members:
    :show-inheritance:

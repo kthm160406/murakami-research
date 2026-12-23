@@ -1,7 +1,7 @@
-﻿可視化 (`modules_basic.visualize`)
+﻿可視化 (`lib.visualize`)
 ================================================================================
 
-.. automodule:: modules_basic.visualize
+.. automodule:: lib.visualize
    :members:
    :private-members:
    :undoc-members:
